@@ -44,6 +44,7 @@ public sealed unsafe partial class Plugin
     private bool wasInCombat;
     private uint teaLastTerritory;
     private int teaScanFrame;
+    private bool teaMoved;
 
     // Filled by the update tick, read by Draw.
     private int teaPhase;
@@ -217,7 +218,11 @@ public sealed unsafe partial class Plugin
                     | ImGuiWindowFlags.NoNav | ImGuiWindowFlags.NoCollapse;
         if (config.TeaLocked) flags |= ImGuiWindowFlags.NoMove | ImGuiWindowFlags.NoInputs;
 
-        ImGui.SetNextWindowPos(new Vector2(config.TeaX, config.TeaY), ImGuiCond.Appearing);
+        // TeaX is the window's horizontal centre, so changing cue lengths grow to both sides around one point.
+        // While the mouse is held the window is left alone, so it can be dragged when unlocked.
+        var dragging = !config.TeaLocked && ImGui.IsMouseDown(ImGuiMouseButton.Left);
+        if (!dragging)
+            ImGui.SetNextWindowPos(new Vector2(config.TeaX, config.TeaY), ImGuiCond.Always, new Vector2(0.5f, 0f));
         ImGui.PushStyleColor(ImGuiCol.WindowBg, new Vector4(0.05f, 0.05f, 0.08f, 0.85f));
         ImGui.PushStyleVar(ImGuiStyleVar.WindowPadding, new Vector2(10, 6));
         ImGui.PushStyleVar(ImGuiStyleVar.WindowRounding, 6f);
@@ -230,13 +235,21 @@ public sealed unsafe partial class Plugin
             ImGui.Text(teaPhase > 0 ? $"TEA P{teaPhase} | {minutes}:{seconds:00}" : $"TEA | {minutes}:{seconds:00}");
             ImGui.TextColored(cueColor, cue);
 
-            var pos = ImGui.GetWindowPos();
-            if (!config.TeaLocked && !ImGui.IsMouseDown(ImGuiMouseButton.Left)
-                && (pos.X != config.TeaX || pos.Y != config.TeaY))
+            if (dragging)
             {
-                config.TeaX = pos.X;
-                config.TeaY = pos.Y;
-                PluginInterface.SavePluginConfig(config);
+                var pos = ImGui.GetWindowPos();
+                var center = pos.X + ImGui.GetWindowSize().X * 0.5f;
+                if (center != config.TeaX || pos.Y != config.TeaY)
+                {
+                    config.TeaX = center;
+                    config.TeaY = pos.Y;
+                    teaMoved = true;
+                }
+            }
+            else if (teaMoved)
+            {
+                teaMoved = false;
+                PluginInterface.SavePluginConfig(config); // once, when the drag ends
             }
         }
         ImGui.End();
