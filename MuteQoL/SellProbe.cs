@@ -55,7 +55,7 @@ public sealed unsafe partial class Plugin
         for (var i = 0; i < unit->AtkValuesCount; i++)
         {
             var v = &unit->AtkValues[i];
-            var text = v->Type is AtkValueType.String or AtkValueType.ManagedString or AtkValueType.String8
+            var text = v->Type is AtkValueType.String or AtkValueType.ManagedString or AtkValueType.ConstString
                 ? v->String.ToString()
                 : v->Type == AtkValueType.Int ? v->Int.ToString() : "";
             Log.Information($"[MuteQoL probe] value {i}: {v->Type} {text}");

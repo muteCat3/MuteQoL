@@ -25,6 +25,10 @@ public sealed class Configuration : IPluginConfiguration
     public List<string> HiddenAddons { get; set; } = [];
     public List<uint> KeepItems { get; set; } = [];
     public bool AutoSell { get; set; }
+    public bool BurstLocked { get; set; }
+    public bool BurstHoldOnly { get; set; }
+    public float BurstX { get; set; } = 400;
+    public float BurstY { get; set; } = 400;
 }
 
 public sealed unsafe partial class Plugin : IDalamudPlugin
@@ -79,10 +83,12 @@ public sealed unsafe partial class Plugin : IDalamudPlugin
         GameInventory.InventoryChanged += OnInventoryChanged;
         Framework.Update += OnUpdate;
         PluginInterface.UiBuilder.Draw += OnDraw;
+        RegisterBurst();
     }
 
     public void Dispose()
     {
+        UnregisterBurst();
         PluginInterface.UiBuilder.Draw -= OnDraw;
         SetHiddenVisible(true);
         CommandManager.RemoveHandler(QolCommand);

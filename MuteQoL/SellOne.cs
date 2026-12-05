@@ -143,7 +143,7 @@ public sealed unsafe partial class Plugin
         for (var i = 0; i < menu->AtkValuesCount; i++)
         {
             var v = &menu->AtkValues[i];
-            if (v->Type is not (AtkValueType.String or AtkValueType.ManagedString or AtkValueType.String8)) continue;
+            if (v->Type is not (AtkValueType.String or AtkValueType.ManagedString or AtkValueType.ConstString)) continue;
             if (v->String.ToString().Equals("Sell", StringComparison.OrdinalIgnoreCase)) return position;
             position++;
         }

@@ -1,11 +1,11 @@
 <?xml version="1.0" encoding="utf-8"?>
 <Project Sdk="Dalamud.NET.Sdk/15.0.0">
   <PropertyGroup>
-    <Version>0.7.0.0</Version>
+    <Version>0.8.0.0</Version>
     <Author>muteCat3</Author>
     <Name>MuteQoL</Name>
     <Punchline>Small quality-of-life tools: armoury sorting and hideable UI elements.</Punchline>
-    <Description>Moves crafter gear and gearset items into the Armoury Chest (/armorysort). Hides chosen UI elements until Ctrl is held (/qol).</Description>
+    <Description>Moves crafter gear and gearset items into the Armoury Chest (/armorysort). Hides chosen UI elements until Ctrl is held (/qol). Sells junk to vendors. Shows and controls a WrathCombo burst hold (/mburst).</Description>
     <RepoUrl>https://github.com/muteCat3/MuteQoL</RepoUrl>
     <Tags>inventory;armoury;sort</Tags>
   </PropertyGroup>
