@@ -30,6 +30,7 @@ public sealed class Configuration : IPluginConfiguration
     public float BurstX { get; set; } = 400;
     public float BurstY { get; set; } = 400;
     public bool BurstStabilizerFirst { get; set; } = true;
+    public bool BurstQueen { get; set; } = true;
     public bool TeaEnabled { get; set; } = true;
     public bool TeaLocked { get; set; }
     public float TeaX { get; set; } = 400;
@@ -303,6 +304,7 @@ public sealed unsafe partial class Plugin : IDalamudPlugin
         AutoSellTick();
         TeaTick();
         StabilizerFirstTick();
+        QueenTick();
         if (dueAt is not { } due || DateTime.UtcNow < due) return;
         foreach (var flag in Busy)
             if (Condition[flag])
