@@ -25,7 +25,7 @@ public sealed unsafe partial class Plugin
     {
         CommandManager.AddHandler(BurstCommand, new CommandInfo(OnBurstCommand)
         {
-            HelpMessage = "/mburst toggles burst hold, /mburst hold|off, /mburst go|on, /mburst lock (overlay), /mburst mode (always / hold only).",
+            HelpMessage = "/mburst toggles burst hold, /mburst hold|off, /mburst go|on, /mburst lock (overlay), /mburst mode (always / hold only), /mburst bsfirst (MCH: Barrel Stabilizer before Hypercharge on GO).",
         });
         PluginInterface.UiBuilder.Draw += DrawBurstIndicator;
         Chat.ChatMessageUnhandled += OnWrathBurstMessage;
@@ -69,13 +69,18 @@ public sealed unsafe partial class Plugin
                 PluginInterface.SavePluginConfig(config);
                 Chat.Print($"[MuteQoL] burst overlay {(config.BurstLocked ? "locked" : "unlocked: drag it into place")}.");
                 break;
+            case "bsfirst":
+                config.BurstStabilizerFirst = !config.BurstStabilizerFirst;
+                PluginInterface.SavePluginConfig(config);
+                Chat.Print($"[MuteQoL] MCH: Barrel Stabilizer before Hypercharge on GO {(config.BurstStabilizerFirst ? "on" : "off")}.");
+                break;
             case "mode":
                 config.BurstHoldOnly = !config.BurstHoldOnly;
                 PluginInterface.SavePluginConfig(config);
                 Chat.Print($"[MuteQoL] burst overlay shows {(config.BurstHoldOnly ? "only while held" : "always")}.");
                 break;
             default:
-                Chat.Print("[MuteQoL] usage: /mburst [hold|off|go|on|lock|mode]");
+                Chat.Print("[MuteQoL] usage: /mburst [hold|off|go|on|lock|mode|bsfirst]");
                 break;
         }
     }
@@ -84,10 +89,12 @@ public sealed unsafe partial class Plugin
     private void SetBurstHeld(bool held)
     {
         isBurstHeld = held;
+        if (held) StabilizerFirstOnHold();
         // Wrath only knows hold/disable and resume/enable here; anything else (on, off) silently toggles.
         var wrath = held ? "/wrath burst custom hold" : "/wrath burst custom resume";
         if (!CommandManager.ProcessCommand(wrath))
             Chat.PrintError("[MuteQoL] WrathCombo did not take the burst command; is it loaded?");
+        else if (!held) StabilizerFirstOnGo();
     }
 
     private void DrawBurstIndicator()
