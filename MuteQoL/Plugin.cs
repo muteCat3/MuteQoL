@@ -29,6 +29,10 @@ public sealed class Configuration : IPluginConfiguration
     public bool BurstHoldOnly { get; set; }
     public float BurstX { get; set; } = 400;
     public float BurstY { get; set; } = 400;
+    public bool TeaEnabled { get; set; } = true;
+    public bool TeaLocked { get; set; }
+    public float TeaX { get; set; } = 400;
+    public float TeaY { get; set; } = 460;
 }
 
 public sealed unsafe partial class Plugin : IDalamudPlugin
@@ -84,11 +88,13 @@ public sealed unsafe partial class Plugin : IDalamudPlugin
         Framework.Update += OnUpdate;
         PluginInterface.UiBuilder.Draw += OnDraw;
         RegisterBurst();
+        RegisterTea();
     }
 
     public void Dispose()
     {
         UnregisterBurst();
+        UnregisterTea();
         PluginInterface.UiBuilder.Draw -= OnDraw;
         SetHiddenVisible(true);
         CommandManager.RemoveHandler(QolCommand);
@@ -293,6 +299,7 @@ public sealed unsafe partial class Plugin : IDalamudPlugin
         ProbeTick();
         SellTick();
         AutoSellTick();
+        TeaTick();
         if (dueAt is not { } due || DateTime.UtcNow < due) return;
         foreach (var flag in Busy)
             if (Condition[flag])
