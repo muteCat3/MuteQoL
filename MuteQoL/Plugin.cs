@@ -94,6 +94,7 @@ public sealed unsafe partial class Plugin : IDalamudPlugin
 
     public void Dispose()
     {
+        StabilizerFirstOnUnload();
         UnregisterBurst();
         UnregisterTea();
         PluginInterface.UiBuilder.Draw -= OnDraw;

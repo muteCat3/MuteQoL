@@ -20,6 +20,7 @@ public sealed unsafe partial class Plugin
 
     private bool isBurstHeld;
     private bool burstMoved;
+    private bool burstDragging; // left button went down on the badge itself, not on the camera
 
     private void RegisterBurst()
     {
@@ -29,6 +30,9 @@ public sealed unsafe partial class Plugin
         });
         PluginInterface.UiBuilder.Draw += DrawBurstIndicator;
         Chat.ChatMessageUnhandled += OnWrathBurstMessage;
+        // The badge starts as GO; put Wrath there too, so a MuteQoL reload while Wrath holds cannot leave them apart.
+        // Silent when Wrath is not loaded yet: it starts resumed by itself.
+        CommandManager.ProcessCommand("/wrath burst custom resume");
     }
 
     private void UnregisterBurst()
@@ -109,7 +113,8 @@ public sealed unsafe partial class Plugin
 
         // BurstX is the badge's horizontal centre, so HOLD and GO grow to both sides around one point.
         // While the mouse is held the badge is left alone, so it can be dragged when unlocked.
-        var dragging = !config.BurstLocked && ImGui.IsMouseDown(ImGuiMouseButton.Left);
+        if (!ImGui.IsMouseDown(ImGuiMouseButton.Left) || config.BurstLocked) burstDragging = false;
+        var dragging = burstDragging;
         if (!dragging)
             ImGui.SetNextWindowPos(new Vector2(config.BurstX, config.BurstY), ImGuiCond.Always, new Vector2(0.5f, 0f));
         ImGui.PushStyleColor(ImGuiCol.WindowBg, isBurstHeld ? HoldColor : GoColor);
@@ -123,6 +128,7 @@ public sealed unsafe partial class Plugin
             ImGui.SetWindowFontScale(1.4f);
             // While unlocked in hold-only mode the "go" badge stays visible, so it can still be placed.
             ImGui.Text(isBurstHeld ? "BURST HOLD" : "BURST GO");
+            if (!config.BurstLocked && ImGui.IsWindowHovered() && ImGui.IsMouseClicked(ImGuiMouseButton.Left)) burstDragging = true;
 
             if (dragging)
             {

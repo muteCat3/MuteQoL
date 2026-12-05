@@ -53,6 +53,14 @@ public sealed unsafe partial class Plugin
         RestoreHyperchargeAndWildfire();
     }
 
+    // Unload or reload inside the wait: give both presets back, or Wrath keeps them off for good.
+    private void StabilizerFirstOnUnload()
+    {
+        if (hyperchargeHeldUntil == null) return;
+        hyperchargeHeldUntil = null;
+        RestoreHyperchargeAndWildfire();
+    }
+
     private void RestoreHyperchargeAndWildfire()
     {
         CommandManager.ProcessCommand($"/wrath set {WrathHypercharge}");

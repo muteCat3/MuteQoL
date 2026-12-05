@@ -57,6 +57,7 @@ public sealed unsafe partial class Plugin
     private uint teaLastTerritory;
     private int teaScanFrame;
     private bool teaMoved;
+    private bool teaDragging; // left button went down on the window itself, not on the camera
 
     // Filled by the update tick, read by Draw.
     private int teaPhase;
@@ -211,15 +212,19 @@ public sealed unsafe partial class Plugin
             var hp = (float)npc.CurrentHp / npc.MaxHp;
             switch (unit)
             {
-                case TeaUnit.LivingLiquid: phase = Math.Max(phase, 1); liquidHp = hp; break;
+                // HP only from targetable actors: untargetable helpers share the boss names and sit at full HP.
+                case TeaUnit.LivingLiquid:
+                    phase = Math.Max(phase, 1);
+                    if (npc.IsTargetable) liquidHp = Math.Min(liquidHp, hp);
+                    break;
                 case TeaUnit.BruteJustice:
                     phase = Math.Max(phase, 2);
-                    bruteHp = hp;
+                    if (npc.IsTargetable) bruteHp = Math.Min(bruteHp, hp);
                     bruteOrCruiseTargetable |= npc.IsTargetable;
                     break;
                 case TeaUnit.CruiseChaser:
                     phase = Math.Max(phase, 2);
-                    cruiseHp = hp;
+                    if (npc.IsTargetable) cruiseHp = Math.Min(cruiseHp, hp);
                     bruteOrCruiseTargetable |= npc.IsTargetable;
                     break;
                 case TeaUnit.AlexanderPrime:
@@ -236,7 +241,7 @@ public sealed unsafe partial class Plugin
                     primeDowntimeCast |= npc.IsCasting && p3DowntimeCasts.Contains(npc.CastActionId);
                     break;
                 case TeaUnit.PerfectAlexander:
-                    phase = 4;
+                    if (npc.IsTargetable) phase = 4; // sticky below; no untargetable actor may start P4 early
                     perfectTargetable |= npc.IsTargetable;
                     break;
             }
@@ -281,7 +286,8 @@ public sealed unsafe partial class Plugin
 
         // TeaX is the window's horizontal centre, so changing cue lengths grow to both sides around one point.
         // While the mouse is held the window is left alone, so it can be dragged when unlocked.
-        var dragging = !config.TeaLocked && ImGui.IsMouseDown(ImGuiMouseButton.Left);
+        if (!ImGui.IsMouseDown(ImGuiMouseButton.Left) || config.TeaLocked) teaDragging = false;
+        var dragging = teaDragging;
         if (!dragging)
             ImGui.SetNextWindowPos(new Vector2(config.TeaX, config.TeaY), ImGuiCond.Always, new Vector2(0.5f, 0f));
         ImGui.PushStyleColor(ImGuiCol.WindowBg, new Vector4(0.05f, 0.05f, 0.08f, 0.85f));
@@ -295,6 +301,7 @@ public sealed unsafe partial class Plugin
             var seconds = (int)t % 60;
             ImGui.Text(teaPhase > 0 ? $"TEA P{teaPhase} | {minutes}:{seconds:00}" : $"TEA | {minutes}:{seconds:00}");
             ImGui.TextColored(cueColor, cue);
+            if (!config.TeaLocked && ImGui.IsWindowHovered() && ImGui.IsMouseClicked(ImGuiMouseButton.Left)) teaDragging = true;
 
             if (dragging)
             {
