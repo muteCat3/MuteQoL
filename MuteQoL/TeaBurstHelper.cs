@@ -8,6 +8,7 @@ using Dalamud.Game.ClientState.Objects.Types;
 using Dalamud.Game.Command;
 using Dalamud.IoC;
 using Dalamud.Plugin.Services;
+using FFXIVClientStructs.FFXIV.Client.Game;
 using LuminaAction = Lumina.Excel.Sheets.Action;
 using LuminaStatus = Lumina.Excel.Sheets.Status;
 
@@ -25,7 +26,12 @@ public sealed unsafe partial class Plugin
     private const float P1GoAt = 28f;          // seconds after the pull when the P1 burst goes
     private const float P1HoldBelow = 0.15f;   // Living Liquid HP share at which the burst is held for the push
     private const float P2HoldBelow = 0.12f;   // Brute Justice and Cruise Chaser HP share, both
-    private const float P3HoldBelow = 0.25f;   // Alexander Prime HP share: from here everything is saved for P4
+    // P3 runs on a fixed timeline (its enrage wipes). After Wormhole, Brute Justice, Cruise Chaser and Alexander stay for
+    // the DPS check; in a top kill (FFLogs GJmdcR6PjCxtqTWr) it starts ~216 s after Temporal Stasis begins casting and
+    // ~9 s after Summon Alexander begins. Barrel Stabilizer used less than ~105 s before it is not back for the check.
+    private const float StasisToCheck = 216f;
+    private const float SummonToCheck = 9f;
+    private const float CheckReserve = 105f;
     private const float BuffCycle = 120f;
 
     // Two-minute party buffs, by name from the game data, plus the two the plan names by id.
@@ -41,6 +47,8 @@ public sealed unsafe partial class Plugin
 
     private readonly HashSet<uint> raidBuffIds = [1878, 1185];
     private readonly HashSet<uint> p3DowntimeCasts = []; // Inception / Wormhole Formation, from the Action sheet
+    private readonly HashSet<uint> stasisCasts = [];     // Temporal Stasis: P3 timeline anchor
+    private readonly HashSet<uint> summonCasts = [];     // Summon Alexander: the DPS check is next
     private readonly Stopwatch phaseTimer = new();      // P4: runs from Perfect Alexander's first targetable moment
     private readonly Dictionary<ulong, TeaUnit> teaUnits = [];
     private readonly Stopwatch combatTimer = new();
@@ -53,8 +61,8 @@ public sealed unsafe partial class Plugin
     // Filled by the update tick, read by Draw.
     private int teaPhase;
     private int teaPhaseSeen; // highest phase this pull; survives untargetable downtimes
-    private float primeHp = 1f;
-    private bool primeTargetable, primeDowntimeCast, perfectTargetable;
+    private bool primeTargetable, primeDowntimeCast, perfectTargetable, checkUnitsTargetable;
+    private float p3CheckAt = -1f; // combat time of the P3 DPS check, -1 until Temporal Stasis is seen
     private float p4StartAt = -1f;
     private float liquidHp = 1f, bruteHp = 1f, cruiseHp = 1f;
     private bool raidBuffUp, raidBuffWasUp;
@@ -70,6 +78,8 @@ public sealed unsafe partial class Plugin
             if (name.Contains("Inception", StringComparison.OrdinalIgnoreCase)
                 || name.Contains("Wormhole", StringComparison.OrdinalIgnoreCase))
                 p3DowntimeCasts.Add(row.RowId);
+            if (name.Equals("Temporal Stasis", StringComparison.OrdinalIgnoreCase)) stasisCasts.Add(row.RowId);
+            if (name.Equals("Summon Alexander", StringComparison.OrdinalIgnoreCase)) summonCasts.Add(row.RowId);
         }
 
         CommandManager.AddHandler(TeaCommand, new CommandInfo(OnTeaCommand)
@@ -158,8 +168,8 @@ public sealed unsafe partial class Plugin
         lastBuffAt = -1f;
         raidBuffWasUp = false;
         teaPhaseSeen = teaPhase = 0;
-        primeHp = 1f;
-        primeTargetable = primeDowntimeCast = perfectTargetable = false;
+        primeTargetable = primeDowntimeCast = perfectTargetable = checkUnitsTargetable = false;
+        p3CheckAt = -1f;
         phaseTimer.Reset();
         p4StartAt = -1f;
     }
@@ -168,7 +178,9 @@ public sealed unsafe partial class Plugin
     {
         var phase = 0;
         liquidHp = bruteHp = cruiseHp = 1f;
-        primeTargetable = primeDowntimeCast = perfectTargetable = false;
+        primeTargetable = primeDowntimeCast = perfectTargetable = checkUnitsTargetable = false;
+        var bruteOrCruiseTargetable = false;
+        var now = (float)combatTimer.Elapsed.TotalSeconds;
 
         if (teaTest && ClientState.TerritoryType != TeaTerritory)
         {
@@ -197,11 +209,26 @@ public sealed unsafe partial class Plugin
             switch (unit)
             {
                 case TeaUnit.LivingLiquid: phase = Math.Max(phase, 1); liquidHp = hp; break;
-                case TeaUnit.BruteJustice: phase = Math.Max(phase, 2); bruteHp = hp; break;
-                case TeaUnit.CruiseChaser: phase = Math.Max(phase, 2); cruiseHp = hp; break;
+                case TeaUnit.BruteJustice:
+                    phase = Math.Max(phase, 2);
+                    bruteHp = hp;
+                    bruteOrCruiseTargetable |= npc.IsTargetable;
+                    break;
+                case TeaUnit.CruiseChaser:
+                    phase = Math.Max(phase, 2);
+                    cruiseHp = hp;
+                    bruteOrCruiseTargetable |= npc.IsTargetable;
+                    break;
                 case TeaUnit.AlexanderPrime:
-                    phase = Math.Max(phase, 3);
-                    primeHp = hp;
+                    // Untargetable "Alexander Prime" helpers cast in P1 too: only a targetable one or Temporal Stasis means P3.
+                    if (npc.IsCasting && stasisCasts.Contains(npc.CastActionId) && p3CheckAt < 0 && Condition[ConditionFlag.InCombat])
+                        p3CheckAt = now + StasisToCheck - npc.CurrentCastTime;
+                    if (npc.IsCasting && summonCasts.Contains(npc.CastActionId))
+                    {
+                        var at = now + SummonToCheck - npc.CurrentCastTime;
+                        if (p3CheckAt < 0 || at < p3CheckAt) p3CheckAt = at;
+                    }
+                    if (npc.IsTargetable || p3CheckAt >= 0) phase = Math.Max(phase, 3);
                     primeTargetable |= npc.IsTargetable;
                     primeDowntimeCast |= npc.IsCasting && p3DowntimeCasts.Contains(npc.CastActionId);
                     break;
@@ -215,6 +242,16 @@ public sealed unsafe partial class Plugin
         // The phase only moves forward within a pull: Alexander Prime leaving or turning untargetable keeps P3.
         if (Condition[ConditionFlag.InCombat]) teaPhaseSeen = Math.Max(teaPhaseSeen, phase);
         teaPhase = Math.Max(teaPhaseSeen, phase);
+        // In P3, Brute Justice or Cruise Chaser targetable again means the post-Wormhole DPS check is on.
+        checkUnitsTargetable = teaPhase == 3 && bruteOrCruiseTargetable;
+    }
+
+    // Barrel Stabilizer ready now (MCH); for other jobs the two-minute window is treated as ready.
+    private bool TwoMinuteReady()
+    {
+        if (ObjectTable.LocalPlayer is not { } me || me.ClassJob.RowId != MachinistJob) return true;
+        var am = ActionManager.Instance();
+        return am == null || am->IsActionOffCooldown(ActionType.Action, BarrelStabilizer);
     }
 
     private void DrawTeaHelper()
@@ -297,16 +334,29 @@ public sealed unsafe partial class Plugin
                 break;
 
             case 3:
-                if (held && primeTargetable && primeHp > P3HoldBelow && raidBuffUp)
+            {
+                var checkIn = p3CheckAt >= 0 ? p3CheckAt - t : float.MaxValue;
+                // Brute Justice or Cruise Chaser near the expected time (or with no anchor), or the time itself;
+                // the cue ends a minute in, when the check is over and the P4 transition runs.
+                var nearCheck = p3CheckAt < 0 || checkIn <= 30;
+                if ((checkUnitsTargetable && nearCheck) || (checkIn <= 0 && checkIn > -60))
+                {
+                    cue = held ? ">>> P3 DPS CHECK: GO! <<<" : "P3 DPS CHECK | FULL SEND";
+                    color = held ? go : new Vector4(0.45f, 0.9f, 0.5f, 1f);
+                    return;
+                }
+                // Spending the two minutes now only pays if they are back for the check.
+                var keepForCheck = checkIn < CheckReserve && TwoMinuteReady();
+                if (held && primeTargetable && raidBuffUp && !keepForCheck)
                 {
                     cue = ">>> PRESS GO! <<<";
                     color = go;
                     return;
                 }
-                if (!held && primeHp <= P3HoldBelow)
+                if (keepForCheck)
                 {
-                    cue = "!!! PRESS HOLD !!!  (Save for P4)";
-                    color = hold;
+                    cue = held ? $"HOLD  (DPS check in {checkIn:0}s)" : $"!!! PRESS HOLD !!!  (DPS check in {checkIn:0}s)";
+                    color = held ? new Vector4(1f, 0.4f, 0.4f, 1f) : hold;
                     return;
                 }
                 if (!held && primeDowntimeCast)
@@ -316,6 +366,7 @@ public sealed unsafe partial class Plugin
                     return;
                 }
                 break;
+            }
 
             default: // P1, P2 and the test mode
                 if (held && (raidBuffUp || (teaPhase == 1 && t >= P1GoAt && liquidHp > P1HoldBelow)))
