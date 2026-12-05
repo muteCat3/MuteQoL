@@ -36,7 +36,7 @@ public sealed unsafe partial class Plugin
     private void QueenTick()
     {
         if (queenWantedUntil is not { } until) return;
-        if (DateTime.UtcNow >= until || ObjectTable.LocalPlayer is not { } me || me.ClassJob.RowId != MachinistJob)
+        if (!config.BurstQueen || DateTime.UtcNow >= until || ObjectTable.LocalPlayer is not { } me || me.ClassJob.RowId != MachinistJob)
         {
             queenWantedUntil = null;
             return;
@@ -55,7 +55,8 @@ public sealed unsafe partial class Plugin
         if (am == null || am->AnimationLock > 0 || am->ActionQueued) return;
         if (am->GetActionStatus(ActionType.Action, AutomatonQueen) != 0) return;
         var gcd = am->GetRecastGroupDetail(GcdRecastGroup);
-        if (gcd != null && gcd->IsActive && gcd->Total - gcd->Elapsed < WeaveRoom) return;
+        // Only between GCDs: with the GCD idle (phase start, after downtime) she would delay the first GCD.
+        if (gcd == null || !gcd->IsActive || gcd->Total - gcd->Elapsed < WeaveRoom) return;
 
         if (am->UseAction(ActionType.Action, AutomatonQueen)) queenWantedUntil = null;
     }

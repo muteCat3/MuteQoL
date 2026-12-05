@@ -50,7 +50,11 @@ public sealed unsafe partial class Plugin
         var at = text.IndexOf("Burst Custom ", StringComparison.Ordinal);
         if (at < 0) return;
         var word = text.AsSpan(at + "Burst Custom ".Length).Trim();
-        if (word.StartsWith("HELD", StringComparison.Ordinal)) isBurstHeld = true;
+        if (word.StartsWith("HELD", StringComparison.Ordinal))
+        {
+            isBurstHeld = true;
+            QueenOnHold(); // a hold from another macro or Wrath's UI also stops a pending Queen
+        }
         else if (word.StartsWith("RESUMED", StringComparison.Ordinal)) isBurstHeld = false;
         else if (word.StartsWith("TOGGLED", StringComparison.Ordinal)) isBurstHeld = !isBurstHeld;
     }
