@@ -1,5 +1,7 @@
 using System.Numerics;
+using System;
 using Dalamud.Bindings.ImGui;
+using Dalamud.Game.Chat;
 using Dalamud.Game.Command;
 using Dalamud.IoC;
 using Dalamud.Plugin.Services;
@@ -26,12 +28,27 @@ public sealed unsafe partial class Plugin
             HelpMessage = "/mburst toggles burst hold, /mburst hold|off, /mburst go|on, /mburst lock (overlay), /mburst mode (always / hold only).",
         });
         PluginInterface.UiBuilder.Draw += DrawBurstIndicator;
+        Chat.ChatMessageUnhandled += OnWrathBurstMessage;
     }
 
     private void UnregisterBurst()
     {
+        Chat.ChatMessageUnhandled -= OnWrathBurstMessage;
         PluginInterface.UiBuilder.Draw -= DrawBurstIndicator;
         CommandManager.RemoveHandler(BurstCommand);
+    }
+
+    // Wrath confirms every custom-burst command in chat ("MCH Burst Custom HELD|RESUMED|TOGGLED"). Following it keeps
+    // the badge right when Wrath is driven directly, by another macro or by its own UI command.
+    private void OnWrathBurstMessage(IChatMessage message)
+    {
+        var text = message.Message.TextValue;
+        var at = text.IndexOf("Burst Custom ", StringComparison.Ordinal);
+        if (at < 0) return;
+        var word = text.AsSpan(at + "Burst Custom ".Length).Trim();
+        if (word.StartsWith("HELD", StringComparison.Ordinal)) isBurstHeld = true;
+        else if (word.StartsWith("RESUMED", StringComparison.Ordinal)) isBurstHeld = false;
+        else if (word.StartsWith("TOGGLED", StringComparison.Ordinal)) isBurstHeld = !isBurstHeld;
     }
 
     private void OnBurstCommand(string command, string args)
@@ -67,7 +84,8 @@ public sealed unsafe partial class Plugin
     private void SetBurstHeld(bool held)
     {
         isBurstHeld = held;
-        var wrath = held ? "/wrath burst custom off" : "/wrath burst custom on";
+        // Wrath only knows hold/disable and resume/enable here; anything else (on, off) silently toggles.
+        var wrath = held ? "/wrath burst custom hold" : "/wrath burst custom resume";
         if (!CommandManager.ProcessCommand(wrath))
             Chat.PrintError("[MuteQoL] WrathCombo did not take the burst command; is it loaded?");
     }
