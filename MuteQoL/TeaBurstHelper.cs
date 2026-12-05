@@ -61,7 +61,10 @@ public sealed unsafe partial class Plugin
     // Filled by the update tick, read by Draw.
     private int teaPhase;
     private int teaPhaseSeen; // highest phase this pull; survives untargetable downtimes
-    private bool primeTargetable, primeDowntimeCast, perfectTargetable, checkUnitsTargetable;
+    private bool primeTargetable, primeDowntimeCast, perfectTargetable;
+    // The check starts at a fixed time; it ends when the party kills Brute Justice, Cruise Chaser and Alexander, so
+    // its end and the P4 cinematic move with the kill speed. Over = none of them targetable any more.
+    private bool p3CheckOn, p3CheckOver;
     private float p3CheckAt = -1f; // combat time of the P3 DPS check, -1 until Temporal Stasis is seen
     private float p4StartAt = -1f;
     private float liquidHp = 1f, bruteHp = 1f, cruiseHp = 1f;
@@ -168,7 +171,7 @@ public sealed unsafe partial class Plugin
         lastBuffAt = -1f;
         raidBuffWasUp = false;
         teaPhaseSeen = teaPhase = 0;
-        primeTargetable = primeDowntimeCast = perfectTargetable = checkUnitsTargetable = false;
+        primeTargetable = primeDowntimeCast = perfectTargetable = p3CheckOn = p3CheckOver = false;
         p3CheckAt = -1f;
         phaseTimer.Reset();
         p4StartAt = -1f;
@@ -178,7 +181,7 @@ public sealed unsafe partial class Plugin
     {
         var phase = 0;
         liquidHp = bruteHp = cruiseHp = 1f;
-        primeTargetable = primeDowntimeCast = perfectTargetable = checkUnitsTargetable = false;
+        primeTargetable = primeDowntimeCast = perfectTargetable = false;
         var bruteOrCruiseTargetable = false;
         var now = (float)combatTimer.Elapsed.TotalSeconds;
 
@@ -242,8 +245,16 @@ public sealed unsafe partial class Plugin
         // The phase only moves forward within a pull: Alexander Prime leaving or turning untargetable keeps P3.
         if (Condition[ConditionFlag.InCombat]) teaPhaseSeen = Math.Max(teaPhaseSeen, phase);
         teaPhase = Math.Max(teaPhaseSeen, phase);
-        // In P3, Brute Justice or Cruise Chaser targetable again means the post-Wormhole DPS check is on.
-        checkUnitsTargetable = teaPhase == 3 && bruteOrCruiseTargetable;
+        // In P3, Brute Justice or Cruise Chaser targetable again near the expected time (or with no anchor), or the
+        // time itself, starts the post-Wormhole DPS check. It runs until nothing of it is targetable (kill -> cinematic).
+        if (teaPhase == 3 && !p3CheckOn)
+        {
+            var checkIn = p3CheckAt >= 0 ? p3CheckAt - now : float.MaxValue;
+            if ((bruteOrCruiseTargetable && (p3CheckAt < 0 || checkIn <= 30)) || checkIn <= 0) p3CheckOn = true;
+        }
+        else if (p3CheckOn && !p3CheckOver && !bruteOrCruiseTargetable && !primeTargetable
+                 && now - Math.Max(p3CheckAt, 0) > 10)
+            p3CheckOver = true;
     }
 
     // Barrel Stabilizer ready now (MCH); for other jobs the two-minute window is treated as ready.
@@ -336,10 +347,8 @@ public sealed unsafe partial class Plugin
             case 3:
             {
                 var checkIn = p3CheckAt >= 0 ? p3CheckAt - t : float.MaxValue;
-                // Brute Justice or Cruise Chaser near the expected time (or with no anchor), or the time itself;
-                // the cue ends a minute in, when the check is over and the P4 transition runs.
-                var nearCheck = p3CheckAt < 0 || checkIn <= 30;
-                if ((checkUnitsTargetable && nearCheck) || (checkIn <= 0 && checkIn > -60))
+                if (p3CheckOver) break; // check killed: P4 cinematic, nothing to press
+                if (p3CheckOn)
                 {
                     cue = held ? ">>> P3 DPS CHECK: GO! <<<" : "P3 DPS CHECK | FULL SEND";
                     color = held ? go : new Vector4(0.45f, 0.9f, 0.5f, 1f);
