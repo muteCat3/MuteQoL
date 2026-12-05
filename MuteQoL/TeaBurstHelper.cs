@@ -8,6 +8,7 @@ using Dalamud.Game.ClientState.Objects.Types;
 using Dalamud.Game.Command;
 using Dalamud.IoC;
 using Dalamud.Plugin.Services;
+using LuminaAction = Lumina.Excel.Sheets.Action;
 using LuminaStatus = Lumina.Excel.Sheets.Status;
 
 namespace MuteQoL;
@@ -24,6 +25,7 @@ public sealed unsafe partial class Plugin
     private const float P1GoAt = 28f;          // seconds after the pull when the P1 burst goes
     private const float P1HoldBelow = 0.15f;   // Living Liquid HP share at which the burst is held for the push
     private const float P2HoldBelow = 0.12f;   // Brute Justice and Cruise Chaser HP share, both
+    private const float P3HoldBelow = 0.25f;   // Alexander Prime HP share: from here everything is saved for P4
     private const float BuffCycle = 120f;
 
     // Two-minute party buffs, by name from the game data, plus the two the plan names by id.
@@ -38,6 +40,8 @@ public sealed unsafe partial class Plugin
     internal bool IsBurstHeld => isBurstHeld;
 
     private readonly HashSet<uint> raidBuffIds = [1878, 1185];
+    private readonly HashSet<uint> p3DowntimeCasts = []; // Inception / Wormhole Formation, from the Action sheet
+    private readonly Stopwatch phaseTimer = new();      // P4: runs from Perfect Alexander's first targetable moment
     private readonly Dictionary<ulong, TeaUnit> teaUnits = [];
     private readonly Stopwatch combatTimer = new();
     private bool teaTest;
@@ -48,6 +52,10 @@ public sealed unsafe partial class Plugin
 
     // Filled by the update tick, read by Draw.
     private int teaPhase;
+    private int teaPhaseSeen; // highest phase this pull; survives untargetable downtimes
+    private float primeHp = 1f;
+    private bool primeTargetable, primeDowntimeCast, perfectTargetable;
+    private float p4StartAt = -1f;
     private float liquidHp = 1f, bruteHp = 1f, cruiseHp = 1f;
     private bool raidBuffUp, raidBuffWasUp;
     private float lastBuffAt = -1f;
@@ -56,6 +64,13 @@ public sealed unsafe partial class Plugin
     {
         foreach (var row in DataManager.GetExcelSheet<LuminaStatus>())
             if (Array.IndexOf(RaidBuffNames, row.Name.ToString()) >= 0) raidBuffIds.Add(row.RowId);
+        foreach (var row in DataManager.GetExcelSheet<LuminaAction>())
+        {
+            var name = row.Name.ToString();
+            if (name.Contains("Inception", StringComparison.OrdinalIgnoreCase)
+                || name.Contains("Wormhole", StringComparison.OrdinalIgnoreCase))
+                p3DowntimeCasts.Add(row.RowId);
+        }
 
         CommandManager.AddHandler(TeaCommand, new CommandInfo(OnTeaCommand)
         {
@@ -109,13 +124,12 @@ public sealed unsafe partial class Plugin
         if (inCombat && !wasInCombat)
         {
             combatTimer.Restart();
-            teaUnits.Clear();
-            lastBuffAt = -1f;
-            raidBuffWasUp = false;
+            ResetTeaPull();
         }
         else if (!inCombat && wasInCombat)
         {
             combatTimer.Reset(); // wipe or kill: next pull starts at 0:00
+            ResetTeaPull();
         }
         wasInCombat = inCombat;
 
@@ -130,12 +144,31 @@ public sealed unsafe partial class Plugin
         }
         if (raidBuffUp && !raidBuffWasUp && inCombat) lastBuffAt = (float)combatTimer.Elapsed.TotalSeconds;
         raidBuffWasUp = raidBuffUp;
+
+        if (perfectTargetable && inCombat && !phaseTimer.IsRunning)
+        {
+            phaseTimer.Start();
+            p4StartAt = (float)combatTimer.Elapsed.TotalSeconds;
+        }
+    }
+
+    private void ResetTeaPull()
+    {
+        teaUnits.Clear();
+        lastBuffAt = -1f;
+        raidBuffWasUp = false;
+        teaPhaseSeen = teaPhase = 0;
+        primeHp = 1f;
+        primeTargetable = primeDowntimeCast = perfectTargetable = false;
+        phaseTimer.Reset();
+        p4StartAt = -1f;
     }
 
     private void ScanTeaUnits()
     {
-        teaPhase = 0;
+        var phase = 0;
         liquidHp = bruteHp = cruiseHp = 1f;
+        primeTargetable = primeDowntimeCast = perfectTargetable = false;
 
         if (teaTest && ClientState.TerritoryType != TeaTerritory)
         {
@@ -163,13 +196,25 @@ public sealed unsafe partial class Plugin
             var hp = (float)npc.CurrentHp / npc.MaxHp;
             switch (unit)
             {
-                case TeaUnit.LivingLiquid: teaPhase = Math.Max(teaPhase, 1); liquidHp = hp; break;
-                case TeaUnit.BruteJustice: teaPhase = Math.Max(teaPhase, 2); bruteHp = hp; break;
-                case TeaUnit.CruiseChaser: teaPhase = Math.Max(teaPhase, 2); cruiseHp = hp; break;
-                case TeaUnit.AlexanderPrime: teaPhase = Math.Max(teaPhase, 3); break;
-                case TeaUnit.PerfectAlexander: teaPhase = 4; break;
+                case TeaUnit.LivingLiquid: phase = Math.Max(phase, 1); liquidHp = hp; break;
+                case TeaUnit.BruteJustice: phase = Math.Max(phase, 2); bruteHp = hp; break;
+                case TeaUnit.CruiseChaser: phase = Math.Max(phase, 2); cruiseHp = hp; break;
+                case TeaUnit.AlexanderPrime:
+                    phase = Math.Max(phase, 3);
+                    primeHp = hp;
+                    primeTargetable |= npc.IsTargetable;
+                    primeDowntimeCast |= npc.IsCasting && p3DowntimeCasts.Contains(npc.CastActionId);
+                    break;
+                case TeaUnit.PerfectAlexander:
+                    phase = 4;
+                    perfectTargetable |= npc.IsTargetable;
+                    break;
             }
         }
+
+        // The phase only moves forward within a pull: Alexander Prime leaving or turning untargetable keeps P3.
+        if (Condition[ConditionFlag.InCombat]) teaPhaseSeen = Math.Max(teaPhaseSeen, phase);
+        teaPhase = Math.Max(teaPhaseSeen, phase);
     }
 
     private void DrawTeaHelper()
@@ -178,40 +223,8 @@ public sealed unsafe partial class Plugin
         if (ClientState.TerritoryType != TeaTerritory && !teaTest) return;
 
         var t = (float)combatTimer.Elapsed.TotalSeconds;
-        var held = isBurstHeld;
-        var pulse = 0.55f + 0.45f * MathF.Sin((float)ImGui.GetTime() * 6f);
 
-        // Cue order: GO beats HOLD, then the opener countdown, then the quiet default.
-        string cue;
-        Vector4 cueColor;
-        if (held && (raidBuffUp || (teaPhase == 1 && t >= P1GoAt && liquidHp > P1HoldBelow)))
-        {
-            cue = ">>> PRESS GO! <<<";
-            cueColor = new Vector4(0.25f, 1f, 0.35f, pulse);
-        }
-        else if (!held && ((teaPhase == 1 && liquidHp <= P1HoldBelow)
-                           || (teaPhase == 2 && bruteHp <= P2HoldBelow && cruiseHp <= P2HoldBelow)))
-        {
-            cue = "!!! PRESS HOLD !!!";
-            cueColor = new Vector4(1f, 0.55f, 0.1f, pulse);
-        }
-        else if (held && teaPhase == 1 && t < P1GoAt)
-        {
-            cue = $"HOLD  (GO in {MathF.Ceiling(P1GoAt - t):0}s)";
-            cueColor = new Vector4(1f, 0.4f, 0.4f, 1f);
-        }
-        else if (lastBuffAt >= 0)
-        {
-            var next = lastBuffAt + BuffCycle - t;
-            while (next < 0) next += BuffCycle;
-            cue = $"OK - Next ~{next:0}s";
-            cueColor = new Vector4(0.75f, 0.75f, 0.75f, 1f);
-        }
-        else
-        {
-            cue = "OK";
-            cueColor = new Vector4(0.75f, 0.75f, 0.75f, 1f);
-        }
+        TeaCue(t, isBurstHeld, out var cue, out var cueColor);
 
         var flags = ImGuiWindowFlags.NoTitleBar | ImGuiWindowFlags.NoScrollbar | ImGuiWindowFlags.AlwaysAutoResize
                     | ImGuiWindowFlags.NoFocusOnAppearing | ImGuiWindowFlags.NoSavedSettings
@@ -256,5 +269,94 @@ public sealed unsafe partial class Plugin
 
         ImGui.PopStyleVar(2);
         ImGui.PopStyleColor();
+    }
+
+    // Picks line 2 for the current phase. GO beats HOLD, then phase-specific hints, then the quiet default.
+    private void TeaCue(float t, bool held, out string cue, out Vector4 color)
+    {
+        var pulse = 0.55f + 0.45f * MathF.Sin((float)ImGui.GetTime() * 6f);
+        var go = new Vector4(0.25f, 1f, 0.35f, pulse);
+        var hold = new Vector4(1f, 0.55f, 0.1f, pulse);
+        var quiet = new Vector4(0.75f, 0.75f, 0.75f, 1f);
+
+        switch (teaPhase)
+        {
+            case 4: // no downtime in P4: never a HOLD cue
+                if (held && perfectTargetable)
+                {
+                    cue = ">>> P4 GO! ALL IN! <<<";
+                    color = go;
+                    return;
+                }
+                if (!held)
+                {
+                    cue = $"P4 FULL SEND | Next ~{NextP4Buff(t):0}s";
+                    color = new Vector4(0.45f, 0.9f, 0.5f, 1f);
+                    return;
+                }
+                break;
+
+            case 3:
+                if (held && primeTargetable && primeHp > P3HoldBelow && raidBuffUp)
+                {
+                    cue = ">>> PRESS GO! <<<";
+                    color = go;
+                    return;
+                }
+                if (!held && primeHp <= P3HoldBelow)
+                {
+                    cue = "!!! PRESS HOLD !!!  (Save for P4)";
+                    color = hold;
+                    return;
+                }
+                if (!held && primeDowntimeCast)
+                {
+                    cue = "!!! PRESS HOLD !!!  (Downtime)";
+                    color = hold;
+                    return;
+                }
+                break;
+
+            default: // P1, P2 and the test mode
+                if (held && (raidBuffUp || (teaPhase == 1 && t >= P1GoAt && liquidHp > P1HoldBelow)))
+                {
+                    cue = ">>> PRESS GO! <<<";
+                    color = go;
+                    return;
+                }
+                if (!held && ((teaPhase == 1 && liquidHp <= P1HoldBelow)
+                              || (teaPhase == 2 && bruteHp <= P2HoldBelow && cruiseHp <= P2HoldBelow)))
+                {
+                    cue = "!!! PRESS HOLD !!!";
+                    color = hold;
+                    return;
+                }
+                if (held && teaPhase == 1 && t < P1GoAt)
+                {
+                    cue = $"HOLD  (GO in {MathF.Ceiling(P1GoAt - t):0}s)";
+                    color = new Vector4(1f, 0.4f, 0.4f, 1f);
+                    return;
+                }
+                break;
+        }
+
+        if (lastBuffAt >= 0)
+        {
+            var next = lastBuffAt + BuffCycle - t;
+            while (next < 0) next += BuffCycle;
+            cue = $"OK - Next ~{next:0}s";
+        }
+        else cue = "OK";
+        color = quiet;
+    }
+
+    // Seconds to the next two-minute window in P4: from the last raid buff seen in P4, else from P4's start.
+    private float NextP4Buff(float t)
+    {
+        var from = lastBuffAt >= p4StartAt && p4StartAt >= 0 ? lastBuffAt : p4StartAt;
+        if (from < 0) return BuffCycle;
+        var next = from + BuffCycle - t;
+        while (next < 0) next += BuffCycle;
+        return next;
     }
 }
