@@ -53,7 +53,9 @@ public sealed unsafe partial class Plugin
     private readonly Dictionary<ulong, TeaUnit> teaUnits = [];
     private readonly Stopwatch combatTimer = new();
     private bool teaTest;
-    private bool wasInCombat;
+    private bool teaPull;            // a pull is running; survives your own death and raise
+    private DateTime teaOutSince;    // when you were last seen alive and out of combat during a pull
+    private static readonly TimeSpan PullEndGrace = TimeSpan.FromSeconds(3);
     private uint teaLastTerritory;
     private int teaScanFrame;
     private bool teaMoved;
@@ -135,17 +137,29 @@ public sealed unsafe partial class Plugin
         if (!config.TeaEnabled || (territory != TeaTerritory && !teaTest)) return;
 
         var inCombat = Condition[ConditionFlag.InCombat];
-        if (inCombat && !wasInCombat)
+        // Dying can drop the combat flag, so a pull ends only once you are alive and out of combat for a moment
+        // (wipe: everyone is back up at the start; kill: the fight is over). A raise mid-fight keeps the pull.
+        var alive = ObjectTable.LocalPlayer is { CurrentHp: > 0 };
+        if (inCombat)
         {
-            combatTimer.Restart();
-            ResetTeaPull();
+            teaOutSince = DateTime.MaxValue;
+            if (!teaPull)
+            {
+                teaPull = true;
+                combatTimer.Restart();
+                ResetTeaPull();
+            }
         }
-        else if (!inCombat && wasInCombat)
+        else if (teaPull && alive)
         {
-            combatTimer.Reset(); // wipe or kill: next pull starts at 0:00
-            ResetTeaPull();
+            if (teaOutSince == DateTime.MaxValue) teaOutSince = DateTime.UtcNow;
+            else if (DateTime.UtcNow - teaOutSince >= PullEndGrace)
+            {
+                teaPull = false;
+                combatTimer.Reset(); // next pull starts at 0:00
+                ResetTeaPull();
+            }
         }
-        wasInCombat = inCombat;
 
         if (++teaScanFrame % 5 == 0) ScanTeaUnits();
 
@@ -156,10 +170,10 @@ public sealed unsafe partial class Plugin
             for (var i = 0; i < statuses.Length; i++)
                 if (statuses[i] is { } s && raidBuffIds.Contains(s.StatusId)) { raidBuffUp = true; break; }
         }
-        if (raidBuffUp && !raidBuffWasUp && inCombat) lastBuffAt = (float)combatTimer.Elapsed.TotalSeconds;
+        if (raidBuffUp && !raidBuffWasUp && teaPull) lastBuffAt = (float)combatTimer.Elapsed.TotalSeconds;
         raidBuffWasUp = raidBuffUp;
 
-        if (perfectTargetable && inCombat && !phaseTimer.IsRunning)
+        if (perfectTargetable && teaPull && !phaseTimer.IsRunning)
         {
             phaseTimer.Start();
             p4StartAt = (float)combatTimer.Elapsed.TotalSeconds;
@@ -229,7 +243,7 @@ public sealed unsafe partial class Plugin
                     break;
                 case TeaUnit.AlexanderPrime:
                     // Untargetable "Alexander Prime" helpers cast in P1 too: only a targetable one or Temporal Stasis means P3.
-                    if (npc.IsCasting && stasisCasts.Contains(npc.CastActionId) && p3CheckAt < 0 && Condition[ConditionFlag.InCombat])
+                    if (npc.IsCasting && stasisCasts.Contains(npc.CastActionId) && p3CheckAt < 0 && teaPull)
                         p3CheckAt = now + StasisToCheck - npc.CurrentCastTime;
                     if (npc.IsCasting && summonCasts.Contains(npc.CastActionId))
                     {
@@ -248,7 +262,7 @@ public sealed unsafe partial class Plugin
         }
 
         // The phase only moves forward within a pull: Alexander Prime leaving or turning untargetable keeps P3.
-        if (Condition[ConditionFlag.InCombat]) teaPhaseSeen = Math.Max(teaPhaseSeen, phase);
+        if (teaPull) teaPhaseSeen = Math.Max(teaPhaseSeen, phase);
         teaPhase = Math.Max(teaPhaseSeen, phase);
         // In P3, Brute Justice or Cruise Chaser targetable again near the expected time (or with no anchor), or the
         // time itself, starts the post-Wormhole DPS check. It runs until nothing of it is targetable (kill -> cinematic).
