@@ -66,7 +66,7 @@ public sealed unsafe partial class Plugin
     private void SetBurstHeld(bool held)
     {
         isBurstHeld = held;
-        var wrath = held ? "/wrath burst custom disable" : "/wrath burst custom enable";
+        var wrath = held ? "/wrath burst custom off" : "/wrath burst custom on";
         if (!CommandManager.ProcessCommand(wrath))
             Chat.PrintError("[MuteQoL] WrathCombo did not take the burst command; is it loaded?");
     }
