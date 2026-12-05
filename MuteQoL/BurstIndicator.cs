@@ -17,6 +17,7 @@ public sealed unsafe partial class Plugin
     private static readonly Vector4 GoColor = new(0.10f, 0.55f, 0.15f, 0.92f);
 
     private bool isBurstHeld;
+    private bool burstMoved;
 
     private void RegisterBurst()
     {
@@ -81,7 +82,11 @@ public sealed unsafe partial class Plugin
                     | ImGuiWindowFlags.NoNav | ImGuiWindowFlags.NoCollapse;
         if (config.BurstLocked) flags |= ImGuiWindowFlags.NoMove | ImGuiWindowFlags.NoInputs;
 
-        ImGui.SetNextWindowPos(new Vector2(config.BurstX, config.BurstY), ImGuiCond.Appearing);
+        // BurstX is the badge's horizontal centre, so HOLD and GO grow to both sides around one point.
+        // While the mouse is held the badge is left alone, so it can be dragged when unlocked.
+        var dragging = !config.BurstLocked && ImGui.IsMouseDown(ImGuiMouseButton.Left);
+        if (!dragging)
+            ImGui.SetNextWindowPos(new Vector2(config.BurstX, config.BurstY), ImGuiCond.Always, new Vector2(0.5f, 0f));
         ImGui.PushStyleColor(ImGuiCol.WindowBg, isBurstHeld ? HoldColor : GoColor);
         ImGui.PushStyleColor(ImGuiCol.Text, Vector4.One);
         ImGui.PushStyleVar(ImGuiStyleVar.WindowPadding, new Vector2(10, 5));
@@ -94,13 +99,21 @@ public sealed unsafe partial class Plugin
             // While unlocked in hold-only mode the "go" badge stays visible, so it can still be placed.
             ImGui.Text(isBurstHeld ? "BURST HOLD" : "BURST GO");
 
-            var pos = ImGui.GetWindowPos();
-            if (!config.BurstLocked && !ImGui.IsMouseDown(ImGuiMouseButton.Left)
-                && (pos.X != config.BurstX || pos.Y != config.BurstY))
+            if (dragging)
             {
-                config.BurstX = pos.X;
-                config.BurstY = pos.Y;
-                PluginInterface.SavePluginConfig(config);
+                var pos = ImGui.GetWindowPos();
+                var center = pos.X + ImGui.GetWindowSize().X * 0.5f;
+                if (center != config.BurstX || pos.Y != config.BurstY)
+                {
+                    config.BurstX = center;
+                    config.BurstY = pos.Y;
+                    burstMoved = true;
+                }
+            }
+            else if (burstMoved)
+            {
+                burstMoved = false;
+                PluginInterface.SavePluginConfig(config); // once, when the drag ends
             }
         }
         ImGui.End();
