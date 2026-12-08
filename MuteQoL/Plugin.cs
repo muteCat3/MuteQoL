@@ -31,9 +31,10 @@ public sealed class Configuration : IPluginConfiguration
     public float BurstY { get; set; } = 400;
     public bool BurstStabilizerFirst { get; set; } = true;
     public bool BurstQueen { get; set; } = true;
-    // Job whose Wrath burst presets MuteQoL left held (0 = none). Wrath saves a hold to disk, so it is resumed on the
-    // next load once that job is played again.
-    public uint BurstHeldJob { get; set; }
+    // Jobs whose Wrath burst presets are held. Wrath keeps a hold per job and saves it to disk, so a hold left by an
+    // earlier session is resumed once that job is played again.
+    public List<uint> BurstHeldJobs { get; set; } = [];
+    public uint BurstHeldJob { get; set; } // 0.13.3 kept a single job; moved into BurstHeldJobs on load
     public bool TeaEnabled { get; set; } = true;
     public bool TeaLocked { get; set; }
     public float TeaX { get; set; } = 400;

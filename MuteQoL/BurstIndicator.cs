@@ -1,5 +1,6 @@
 using System.Numerics;
 using System;
+using System.Collections.Generic;
 using Dalamud.Bindings.ImGui;
 using Dalamud.Game.Chat;
 using Dalamud.Game.ClientState.Conditions;
@@ -19,7 +20,10 @@ public sealed unsafe partial class Plugin
     private static readonly Vector4 HoldColor = new(0.80f, 0.10f, 0.10f, 0.92f);
     private static readonly Vector4 GoColor = new(0.10f, 0.55f, 0.15f, 0.92f);
 
-    private bool isBurstHeld;
+    // Held in this session, per job; the badge, Queen and the TEA cues follow the job being played.
+    private readonly HashSet<uint> heldJobs = [];
+    private bool isBurstHeld => CurrentJob() is var job && job != 0 && heldJobs.Contains(job);
+    private static uint CurrentJob() => ObjectTable.LocalPlayer?.ClassJob.RowId ?? 0;
     private bool burstMoved;
     private bool burstDragging; // left button went down on the badge itself, not on the camera
 
@@ -33,14 +37,18 @@ public sealed unsafe partial class Plugin
         Chat.ChatMessageUnhandled += OnWrathBurstMessage;
         // The badge starts as GO. A hold MuteQoL left behind (unload, crash, game exit) is resumed by BurstResumeTick
         // once that job is played and Wrath takes the command.
-        burstResumePending = config.BurstHeldJob != 0;
+        if (config.BurstHeldJob != 0)
+        {
+            if (!config.BurstHeldJobs.Contains(config.BurstHeldJob)) config.BurstHeldJobs.Add(config.BurstHeldJob);
+            config.BurstHeldJob = 0;
+            PluginInterface.SavePluginConfig(config);
+        }
     }
 
     private void UnregisterBurst()
     {
-        // Give Wrath its burst back while we can; on another job the saved BurstHeldJob resumes it on the next load.
-        if (isBurstHeld && ObjectTable.LocalPlayer is { } me && me.ClassJob.RowId == config.BurstHeldJob
-            && CommandManager.ProcessCommand("/wrath burst custom resume"))
+        // Give Wrath the current job's burst back while we can; other held jobs stay saved and resume on the next load.
+        if (isBurstHeld && CommandManager.ProcessCommand("/wrath burst custom resume"))
             NoteBurstHeld(false);
         Chat.ChatMessageUnhandled -= OnWrathBurstMessage;
         PluginInterface.UiBuilder.Draw -= DrawBurstIndicator;
@@ -76,30 +84,28 @@ public sealed unsafe partial class Plugin
         CommandManager.ProcessCommand("/wrath burst custom hold");
     }
 
-    // Tracks the hold and remembers on which job it was left, so it survives an unload or game exit.
+    // Tracks the hold for the job being played (Wrath's hold is per job) and saves it, so it survives an unload or game exit.
     private void NoteBurstHeld(bool held)
     {
-        isBurstHeld = held;
-        var job = held ? ObjectTable.LocalPlayer?.ClassJob.RowId ?? 0 : 0;
-        if (config.BurstHeldJob == job) return;
-        config.BurstHeldJob = job;
+        var job = CurrentJob();
+        if (job == 0) return;
+        if (held) heldJobs.Add(job);
+        else heldJobs.Remove(job);
+        var changed = held ? !config.BurstHeldJobs.Contains(job) : config.BurstHeldJobs.Contains(job);
+        if (!changed) return;
+        if (held) config.BurstHeldJobs.Add(job);
+        else config.BurstHeldJobs.Remove(job);
         PluginInterface.SavePluginConfig(config);
     }
 
-    private bool burstResumePending;
-
-    // Called every frame until a hold left behind by an earlier session is resumed on its job.
+    // Called every frame: a job saved as held but not held in this session (left by an earlier session) is resumed
+    // as soon as it is played and Wrath takes the command.
     private void BurstResumeTick()
     {
-        if (!burstResumePending) return;
-        if (config.BurstHeldJob == 0 || isBurstHeld)
-        {
-            burstResumePending = false;
-            return;
-        }
-        if (!ClientState.IsLoggedIn || ObjectTable.LocalPlayer is not { } me || me.ClassJob.RowId != config.BurstHeldJob) return;
+        if (config.BurstHeldJobs.Count == 0 || !ClientState.IsLoggedIn) return;
+        var job = CurrentJob();
+        if (job == 0 || heldJobs.Contains(job) || !config.BurstHeldJobs.Contains(job)) return;
         if (!CommandManager.ProcessCommand("/wrath burst custom resume")) return; // Wrath not loaded yet: try again
-        burstResumePending = false;
         NoteBurstHeld(false);
     }
 
