@@ -2,6 +2,7 @@ using System.Numerics;
 using System;
 using Dalamud.Bindings.ImGui;
 using Dalamud.Game.Chat;
+using Dalamud.Game.ClientState.Conditions;
 using Dalamud.Game.Command;
 using Dalamud.IoC;
 using Dalamud.Plugin.Services;
@@ -118,10 +119,23 @@ public sealed unsafe partial class Plugin
         }
     }
 
+    // Combat jobs only (crafters 8-15 and gatherers 16-18 never see it). Inside a duty it always shows,
+    // outside only while in combat. Unlocked it always shows, so it can be moved.
+    private bool BurstBadgeWanted()
+    {
+        if (ObjectTable.LocalPlayer is not { } me) return false;
+        var job = me.ClassJob.RowId;
+        if (job is >= 8 and <= 18) return false;
+        var inDuty = Condition[ConditionFlag.BoundByDuty] || Condition[ConditionFlag.BoundByDuty56]
+                     || Condition[ConditionFlag.BoundByDuty95];
+        return inDuty || Condition[ConditionFlag.InCombat];
+    }
+
     private void DrawBurstIndicator()
     {
         if (!ClientState.IsLoggedIn || GameGui.GameUiHidden) return;
         if (config.BurstHoldOnly && !isBurstHeld && config.BurstLocked) return;
+        if (config.BurstLocked && !BurstBadgeWanted()) return;
 
         var flags = ImGuiWindowFlags.NoTitleBar | ImGuiWindowFlags.NoScrollbar | ImGuiWindowFlags.AlwaysAutoResize
                     | ImGuiWindowFlags.NoFocusOnAppearing | ImGuiWindowFlags.NoSavedSettings
