@@ -31,13 +31,17 @@ public sealed unsafe partial class Plugin
         });
         PluginInterface.UiBuilder.Draw += DrawBurstIndicator;
         Chat.ChatMessageUnhandled += OnWrathBurstMessage;
-        // The badge starts as GO; put Wrath there too, so a MuteQoL reload while Wrath holds cannot leave them apart.
-        // Silent when Wrath is not loaded yet: it starts resumed by itself.
-        CommandManager.ProcessCommand("/wrath burst custom resume");
+        // The badge starts as GO. A hold MuteQoL left behind (unload, crash, game exit) is resumed by BurstResumeTick
+        // once that job is played and Wrath takes the command.
+        burstResumePending = config.BurstHeldJob != 0;
     }
 
     private void UnregisterBurst()
     {
+        // Give Wrath its burst back while we can; on another job the saved BurstHeldJob resumes it on the next load.
+        if (isBurstHeld && ObjectTable.LocalPlayer is { } me && me.ClassJob.RowId == config.BurstHeldJob
+            && CommandManager.ProcessCommand("/wrath burst custom resume"))
+            NoteBurstHeld(false);
         Chat.ChatMessageUnhandled -= OnWrathBurstMessage;
         PluginInterface.UiBuilder.Draw -= DrawBurstIndicator;
         CommandManager.RemoveHandler(BurstCommand);
@@ -51,13 +55,52 @@ public sealed unsafe partial class Plugin
         var at = text.IndexOf("Burst Custom ", StringComparison.Ordinal);
         if (at < 0) return;
         var word = text.AsSpan(at + "Burst Custom ".Length).Trim();
-        if (word.StartsWith("HELD", StringComparison.Ordinal))
+        bool held;
+        if (word.StartsWith("HELD", StringComparison.Ordinal)) held = true;
+        else if (word.StartsWith("RESUMED", StringComparison.Ordinal)) held = false;
+        else if (word.StartsWith("TOGGLED", StringComparison.Ordinal)) held = !isBurstHeld;
+        else return;
+        NoteBurstHeld(held);
+        if (held) HeldFromWrath();
+    }
+
+    // A hold from another macro or Wrath's UI: stop a pending Queen, and end a running Barrel Stabilizer wait, which
+    // would otherwise set Hypercharge and Wildfire again in the middle of the hold. They are set back first and the
+    // hold is sent again, so Wrath's own burst list decides whether they stay off.
+    private void HeldFromWrath()
+    {
+        QueenOnHold();
+        if (hyperchargeHeldUntil == null) return;
+        hyperchargeHeldUntil = null;
+        RestoreHyperchargeAndWildfire();
+        CommandManager.ProcessCommand("/wrath burst custom hold");
+    }
+
+    // Tracks the hold and remembers on which job it was left, so it survives an unload or game exit.
+    private void NoteBurstHeld(bool held)
+    {
+        isBurstHeld = held;
+        var job = held ? ObjectTable.LocalPlayer?.ClassJob.RowId ?? 0 : 0;
+        if (config.BurstHeldJob == job) return;
+        config.BurstHeldJob = job;
+        PluginInterface.SavePluginConfig(config);
+    }
+
+    private bool burstResumePending;
+
+    // Called every frame until a hold left behind by an earlier session is resumed on its job.
+    private void BurstResumeTick()
+    {
+        if (!burstResumePending) return;
+        if (config.BurstHeldJob == 0 || isBurstHeld)
         {
-            isBurstHeld = true;
-            QueenOnHold(); // a hold from another macro or Wrath's UI also stops a pending Queen
+            burstResumePending = false;
+            return;
         }
-        else if (word.StartsWith("RESUMED", StringComparison.Ordinal)) isBurstHeld = false;
-        else if (word.StartsWith("TOGGLED", StringComparison.Ordinal)) isBurstHeld = !isBurstHeld;
+        if (!ClientState.IsLoggedIn || ObjectTable.LocalPlayer is not { } me || me.ClassJob.RowId != config.BurstHeldJob) return;
+        if (!CommandManager.ProcessCommand("/wrath burst custom resume")) return; // Wrath not loaded yet: try again
+        burstResumePending = false;
+        NoteBurstHeld(false);
     }
 
     private void OnBurstCommand(string command, string args)
@@ -102,7 +145,7 @@ public sealed unsafe partial class Plugin
     // Always sends the explicit state, so a repeated or missed command can never leave badge and Wrath apart.
     private void SetBurstHeld(bool held)
     {
-        isBurstHeld = held;
+        NoteBurstHeld(held);
         if (held)
         {
             StabilizerFirstOnHold();
@@ -120,7 +163,7 @@ public sealed unsafe partial class Plugin
     }
 
     // Combat jobs only (crafters 8-15 and gatherers 16-18 never see it). Inside a duty it always shows,
-    // outside only while in combat. Unlocked it always shows, so it can be moved.
+    // outside only while in combat or while held. Unlocked it always shows, so it can be moved.
     private bool BurstBadgeWanted()
     {
         if (ObjectTable.LocalPlayer is not { } me) return false;
@@ -128,7 +171,7 @@ public sealed unsafe partial class Plugin
         if (job is >= 8 and <= 18) return false;
         var inDuty = Condition[ConditionFlag.BoundByDuty] || Condition[ConditionFlag.BoundByDuty56]
                      || Condition[ConditionFlag.BoundByDuty95];
-        return inDuty || Condition[ConditionFlag.InCombat];
+        return inDuty || isBurstHeld || Condition[ConditionFlag.InCombat]; // a forgotten hold stays visible
     }
 
     private void DrawBurstIndicator()

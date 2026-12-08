@@ -31,6 +31,9 @@ public sealed class Configuration : IPluginConfiguration
     public float BurstY { get; set; } = 400;
     public bool BurstStabilizerFirst { get; set; } = true;
     public bool BurstQueen { get; set; } = true;
+    // Job whose Wrath burst presets MuteQoL left held (0 = none). Wrath saves a hold to disk, so it is resumed on the
+    // next load once that job is played again.
+    public uint BurstHeldJob { get; set; }
     public bool TeaEnabled { get; set; } = true;
     public bool TeaLocked { get; set; }
     public float TeaX { get; set; } = 400;
@@ -93,8 +96,11 @@ public sealed unsafe partial class Plugin : IDalamudPlugin
         RegisterTea();
     }
 
+    private bool disposed;
+
     public void Dispose()
     {
+        disposed = true;
         StabilizerFirstOnUnload();
         UnregisterBurst();
         UnregisterTea();
@@ -157,12 +163,13 @@ public sealed unsafe partial class Plugin : IDalamudPlugin
         AtkResNode* node = null;
         foreach (var part in path.Split('>'))
         {
-            if (!uint.TryParse(part, out var id) || manager == null) return null;
+            if (!uint.TryParse(part, out var id) || manager == null || manager->NodeList == null) return null;
             node = null;
             for (var i = 0; i < manager->NodeListCount; i++)
                 if (manager->NodeList[i] != null && manager->NodeList[i]->NodeId == id) { node = manager->NodeList[i]; break; }
             if (node == null) return null;
-            manager = (ushort)node->Type >= 1000 ? &((AtkComponentNode*)node)->Component->UldManager : null;
+            var comp = (ushort)node->Type >= 1000 ? ((AtkComponentNode*)node)->Component : null;
+            manager = comp != null ? &comp->UldManager : null;
         }
         return node;
     }
@@ -181,6 +188,7 @@ public sealed unsafe partial class Plugin : IDalamudPlugin
 
     private void DumpManager(AtkUldManager* manager, string prefix, int depth)
     {
+        if (manager == null || manager->NodeList == null) return;
         for (var i = 0; i < manager->NodeListCount; i++)
         {
             var node = manager->NodeList[i];
@@ -188,8 +196,8 @@ public sealed unsafe partial class Plugin : IDalamudPlugin
             var component = (ushort)node->Type >= 1000;
             if (node->Width > 150 || node->Height > 150) continue; // the lock is a small element
             Chat.Print($"[MuteQoL] {prefix}{node->NodeId} type {(ushort)node->Type} {(int)node->Width}x{(int)node->Height} at {(int)node->X},{(int)node->Y} visible={node->IsVisible()}");
-            if (component && depth < 1)
-                DumpManager(&((AtkComponentNode*)node)->Component->UldManager, $"{node->NodeId}>", depth + 1);
+            if (component && depth < 1 && ((AtkComponentNode*)node)->Component is var comp && comp != null)
+                DumpManager(&comp->UldManager, $"{node->NodeId}>", depth + 1);
         }
     }
 
@@ -277,7 +285,8 @@ public sealed unsafe partial class Plugin : IDalamudPlugin
         if (!findRequested) return;
         findRequested = false;
         var mouse = ImGui.GetIO().MousePos;
-        var manager = AtkStage.Instance()->RaptureAtkUnitManager;
+        var stage = AtkStage.Instance();
+        var manager = stage == null ? null : stage->RaptureAtkUnitManager;
         if (manager == null) return;
         var list = &manager->AtkUnitManager.AllLoadedUnitsList;
         var found = 0;
@@ -303,6 +312,7 @@ public sealed unsafe partial class Plugin : IDalamudPlugin
         SellTick();
         AutoSellTick();
         TeaTick();
+        BurstResumeTick();
         StabilizerFirstTick();
         QueenTick();
         if (dueAt is not { } due || DateTime.UtcNow < due) return;

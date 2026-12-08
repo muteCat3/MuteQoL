@@ -89,6 +89,7 @@ public sealed unsafe partial class Plugin
             }
             _ = Framework.RunOnFrameworkThread(() =>
             {
+                if (disposed) return; // unloaded while the price lookup ran
                 PrintSellPreview(sell, noData);
                 if (run && sell.Count > 0) EnqueueSells(sell);
             });

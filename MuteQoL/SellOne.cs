@@ -61,6 +61,8 @@ public sealed unsafe partial class Plugin
         var im = InventoryManager.Instance();
         var agent = AgentInventoryContext.Instance();
         if (shop.IsNull || im == null || agent == null) return false;
+        // Protection can change while the price lookup ran (keep list, a new gearset): check again right before selling.
+        if (config.KeepItems.Contains(c.ItemId) || GetGearsetItemIds().Contains(c.ItemId)) return false;
 
         foreach (var bag in Bags)
         {
@@ -103,7 +105,11 @@ public sealed unsafe partial class Plugin
         if (sellStep == SellStep.MenuOpening)
         {
             var menu = GameGui.GetAddonByName("ContextMenu");
-            var index = menu.IsNull ? -1 : FindSellIndex((AtkUnitBase*)menu.Address);
+            var agent = AgentInventoryContext.Instance();
+            // The menu must still be the one opened for this slot; a right-click on another item in between must never be sold.
+            var ours = !menu.IsNull && ((AtkUnitBase*)menu.Address)->IsVisible && agent != null
+                       && agent->TargetInventoryId == sellBag && agent->TargetInventorySlotId == sellSlot;
+            var index = ours ? FindSellIndex((AtkUnitBase*)menu.Address) : -1;
             if (index < 0)
             {
                 Chat.Print($"[MuteQoL] {sellItemName}: no 'Sell' entry in the menu, skipped.");
@@ -139,6 +145,7 @@ public sealed unsafe partial class Plugin
     // Menu entries are string values; the callback index is the position of "Sell" among them.
     private static int FindSellIndex(AtkUnitBase* menu)
     {
+        if (menu->AtkValues == null) return -1;
         var position = 0;
         for (var i = 0; i < menu->AtkValuesCount; i++)
         {

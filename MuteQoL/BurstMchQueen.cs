@@ -41,7 +41,14 @@ public sealed unsafe partial class Plugin
             queenWantedUntil = null;
             return;
         }
-        if (!Condition[ConditionFlag.InCombat] || TargetManager.Target is not IBattleNpc) return;
+        if (isBurstHeld)
+        {
+            queenWantedUntil = null;
+            return;
+        }
+        // A living, targetable enemy only: not into a phase jump, a dead boss or a friendly NPC.
+        if (!Condition[ConditionFlag.InCombat] || TargetManager.Target is not IBattleNpc npc || npc.IsDead || !npc.IsTargetable
+            || npc.BattleNpcKind != Dalamud.Game.ClientState.Objects.Enums.BattleNpcSubKind.Combatant) return;
 
         var gauge = JobGauges.Get<MCHGauge>();
         if (gauge.IsRobotActive)
