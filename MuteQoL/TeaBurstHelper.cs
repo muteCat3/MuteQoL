@@ -119,9 +119,25 @@ public sealed unsafe partial class Plugin
                 teaTest = !teaTest;
                 Chat.Print($"[MuteQoL] TEA test mode {(teaTest ? "on: your target stands in for Living Liquid" : "off")}.");
                 break;
-            default:
-                Chat.Print("[MuteQoL] usage: /mtea [lock|test]");
+            case "units":
+                DumpTeaUnits();
                 break;
+            default:
+                Chat.Print("[MuteQoL] usage: /mtea [lock|test|units]");
+                break;
+        }
+    }
+
+    // /mtea units: what the helper sees right now. Run it when a cue is wrong and send the lines.
+    private void DumpTeaUnits()
+    {
+        Chat.Print($"[MuteQoL] TEA: phase {teaPhase}, t {combatTimer.Elapsed.TotalSeconds:0}s, pull {teaPull}, check on {p3CheckOn} over {p3CheckOver} at {p3CheckAt:0}, prime targetable {primeTargetable}, brute/cruise targetable hp {bruteHp:0.00}/{cruiseHp:0.00}");
+        for (var i = 0; i < ObjectTable.Length; i++)
+        {
+            if (ObjectTable[i] is not IBattleNpc npc || npc.MaxHp == 0) continue;
+            var name = npc.Name.TextValue;
+            if (name is not ("Living Liquid" or "Brute Justice" or "Cruise Chaser" or "Alexander Prime" or "Perfect Alexander") && !npc.IsTargetable) continue;
+            Chat.Print($"[MuteQoL] {name} id {npc.GameObjectId:X} {(npc.IsTargetable ? "targetable" : "untargetable")} {(npc.IsDead ? "dead" : "alive")} hp {100f * npc.CurrentHp / npc.MaxHp:0.0}% cast {(npc.IsCasting ? npc.CastActionId : 0)}");
         }
     }
 
