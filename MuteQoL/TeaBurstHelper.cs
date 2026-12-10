@@ -55,7 +55,9 @@ public sealed unsafe partial class Plugin
     private bool teaTest;
     private bool teaPull;            // a pull is running; survives your own death and raise
     private DateTime teaOutSince;    // when you were last seen alive and out of combat during a pull
-    private static readonly TimeSpan PullEndGrace = TimeSpan.FromSeconds(3);
+    // Phase changes and cutscenes drop the combat flag for several seconds (P3 starts after one); a pull only ends after a long
+    // pause. A wipe and re-pull is caught separately: Living Liquid targetable again after P2 means a new pull.
+    private static readonly TimeSpan PullEndGrace = TimeSpan.FromSeconds(60);
     private uint teaLastTerritory;
     private int teaScanFrame;
     private bool teaMoved;
@@ -214,6 +216,7 @@ public sealed unsafe partial class Plugin
         liquidHp = bruteHp = cruiseHp = 1f;
         primeTargetable = primeDowntimeCast = perfectTargetable = false;
         var bruteOrCruiseTargetable = false;
+        var liquidTargetable = false;
         var now = (float)combatTimer.Elapsed.TotalSeconds;
 
         if (teaTest && ClientState.TerritoryType != TeaTerritory)
@@ -245,7 +248,7 @@ public sealed unsafe partial class Plugin
                 // HP only from targetable actors: untargetable helpers share the boss names and sit at full HP.
                 case TeaUnit.LivingLiquid:
                     phase = Math.Max(phase, 1);
-                    if (npc.IsTargetable) liquidHp = Math.Min(liquidHp, hp);
+                    if (npc.IsTargetable) { liquidHp = Math.Min(liquidHp, hp); liquidTargetable = true; }
                     break;
                 case TeaUnit.BruteJustice:
                     // They stand in the arena untargetable during P1 too: only a targetable one means P2.
@@ -279,6 +282,13 @@ public sealed unsafe partial class Plugin
             }
         }
 
+        // Living Liquid targetable again after P2 was seen: the party wiped and pulled again.
+        if (teaPull && liquidTargetable && teaPhaseSeen >= 2)
+        {
+            combatTimer.Restart();
+            ResetTeaPull();
+            return;
+        }
         // The phase only moves forward within a pull: Alexander Prime leaving or turning untargetable keeps P3.
         if (teaPull) teaPhaseSeen = Math.Max(teaPhaseSeen, phase);
         teaPhase = Math.Max(teaPhaseSeen, phase);
