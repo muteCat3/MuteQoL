@@ -33,6 +33,7 @@ public sealed unsafe partial class Plugin
     private const float SummonToCheck = 9f;
     private const float CheckReserve = 105f;
     private const float BuffCycle = 120f;
+    private const float PotWindow = 15f;       // seconds after P4 starts in which the cue asks for the potion
 
     // Two-minute party buffs, by name from the game data, plus the two the plan names by id.
     private static readonly string[] RaidBuffNames =
@@ -379,15 +380,17 @@ public sealed unsafe partial class Plugin
         switch (teaPhase)
         {
             case 4: // no downtime in P4: never a HOLD cue
+                // The party buffs land right at P4's start: the potion goes into that window.
+                var pot = phaseTimer.IsRunning && phaseTimer.Elapsed.TotalSeconds < PotWindow ? "POT! " : "";
                 if (held && perfectTargetable)
                 {
-                    cue = ">>> P4 GO! ALL IN! <<<";
+                    cue = $">>> {pot}P4 GO! ALL IN! <<<";
                     color = go;
                     return;
                 }
                 if (!held)
                 {
-                    cue = $"P4 FULL SEND | Next ~{NextP4Buff(t):0}s";
+                    cue = $"{pot}P4 FULL SEND | Next ~{NextP4Buff(t):0}s";
                     color = new Vector4(0.45f, 0.9f, 0.5f, 1f);
                     return;
                 }
