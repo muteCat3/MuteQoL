@@ -232,12 +232,14 @@ public sealed unsafe partial class Plugin
                     if (npc.IsTargetable) liquidHp = Math.Min(liquidHp, hp);
                     break;
                 case TeaUnit.BruteJustice:
-                    phase = Math.Max(phase, 2);
+                    // They stand in the arena untargetable during P1 too: only a targetable one means P2.
+                    if (npc.IsTargetable) phase = Math.Max(phase, 2);
                     if (npc.IsTargetable) bruteHp = Math.Min(bruteHp, hp);
                     bruteOrCruiseTargetable |= npc.IsTargetable;
                     break;
                 case TeaUnit.CruiseChaser:
-                    phase = Math.Max(phase, 2);
+                    // They stand in the arena untargetable during P1 too: only a targetable one means P2.
+                    if (npc.IsTargetable) phase = Math.Max(phase, 2);
                     if (npc.IsTargetable) cruiseHp = Math.Min(cruiseHp, hp);
                     bruteOrCruiseTargetable |= npc.IsTargetable;
                     break;
