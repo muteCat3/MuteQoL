@@ -59,6 +59,8 @@ public sealed unsafe partial class Plugin
     // Phase changes and cutscenes drop the combat flag for several seconds (P3 starts after one); a pull only ends after a long
     // pause. A wipe and re-pull is caught separately: Living Liquid targetable again after P2 means a new pull.
     private static readonly TimeSpan PullEndGrace = TimeSpan.FromSeconds(60);
+    private static readonly TimeSpan RepullAfter = TimeSpan.FromSeconds(10);
+    private bool teaIdle;            // alive and out of combat for a while: the old pull is over or paused, no cue
     private uint teaLastTerritory;
     private int teaScanFrame;
     private bool teaMoved;
@@ -159,10 +161,14 @@ public sealed unsafe partial class Plugin
         // Dying can drop the combat flag, so a pull ends only once you are alive and out of combat for a moment
         // (wipe: everyone is back up at the start; kill: the fight is over). A raise mid-fight keeps the pull.
         var alive = ObjectTable.LocalPlayer is { CurrentHp: > 0 };
+        teaIdle = false;
         if (inCombat)
         {
+            var outFor = teaOutSince == DateTime.MaxValue ? TimeSpan.Zero : DateTime.UtcNow - teaOutSince;
             teaOutSince = DateTime.MaxValue;
-            if (!teaPull)
+            // P1 has no cutscenes, so being alive and out of combat there for a while and then fighting again is a new pull
+            // (wipe and quick re-pull); dead time does not count, so a raise mid-fight keeps the pull.
+            if (!teaPull || (teaPhaseSeen <= 1 && outFor >= RepullAfter))
             {
                 teaPull = true;
                 combatTimer.Restart();
@@ -178,6 +184,7 @@ public sealed unsafe partial class Plugin
                 combatTimer.Reset(); // next pull starts at 0:00
                 ResetTeaPull();
             }
+            else if (DateTime.UtcNow - teaOutSince >= RepullAfter) teaIdle = true;
         }
 
         if (++teaScanFrame % 5 == 0) ScanTeaUnits();
@@ -376,6 +383,13 @@ public sealed unsafe partial class Plugin
         var go = new Vector4(0.25f, 1f, 0.35f, pulse);
         var hold = new Vector4(1f, 0.55f, 0.1f, pulse);
         var quiet = new Vector4(0.75f, 0.75f, 0.75f, 1f);
+
+        if (teaIdle)
+        {
+            cue = "waiting for the pull";
+            color = quiet;
+            return;
+        }
 
         switch (teaPhase)
         {
