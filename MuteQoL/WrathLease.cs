@@ -1,5 +1,6 @@
 using System;
 using System.Linq;
+using System.Threading.Tasks;
 
 namespace MuteQoL;
 
@@ -13,6 +14,7 @@ public sealed unsafe partial class Plugin
     private const string WildfirePreset = "MCH_ST_Adv_WildFire";
     private const string QueenPreset = "MCH_ST_Adv_TurretQueen";
     private const string StabilizerPreset = "MCH_ST_Adv_Stabilizer";
+    private const int SetOkayWorking = 1; // Wrath's SetResult: 0 and 1 are success
     private static readonly TimeSpan LeaseCheck = TimeSpan.FromSeconds(1);
     private static readonly TimeSpan LeaseRetry = TimeSpan.FromSeconds(5);
 
@@ -20,6 +22,7 @@ public sealed unsafe partial class Plugin
     private string[] wrathOff = []; // what the lease switches off
     private DateTime wrathCheckAt;
     private DateTime wrathRetryAt;
+    private Task? wrathWarmup;
 
     // Called every frame.
     private void WrathLeaseTick()
@@ -38,13 +41,24 @@ public sealed unsafe partial class Plugin
         var now = DateTime.UtcNow;
         if (wanted.SequenceEqual(wrathOff))
         {
+            wrathWarmup = null;
             if (wrathOff.Length == 0 || now < wrathCheckAt) return;
             wrathCheckAt = now + LeaseCheck;
-            if (!WrathPresetOn(wrathOff[0])) return; // still off; otherwise Wrath dropped the lease
+            if (!WrathPresetOn(wrathOff[0])) return; // still off
+            ReleaseWrathLease(); // Wrath dropped it: take a new one
         }
 
+        if (wanted.Length == 0)
+        {
+            ReleaseWrathLease();
+            return;
+        }
+        if (now < wrathRetryAt) return;
+        // The old lease stays until the new one can be taken without blocking the game.
+        wrathWarmup ??= Task.Run(WarmWrathStatus);
+        if (!wrathWarmup.IsCompleted) return;
+        wrathWarmup = null;
         ReleaseWrathLease();
-        if (wanted.Length == 0 || now < wrathRetryAt) return;
         try
         {
             var lease = PluginInterface.GetIpcSubscriber<string, string, Guid?>("WrathCombo.RegisterForLease")
@@ -52,11 +66,14 @@ public sealed unsafe partial class Plugin
             if (lease is { } id)
             {
                 var set = PluginInterface.GetIpcSubscriber<Guid, string, bool, int>("WrathCombo.SetComboOptionState");
-                foreach (var preset in wanted) set.InvokeFunc(id, preset, false);
                 wrathLease = id;
-                wrathOff = wanted;
-                wrathCheckAt = now + LeaseCheck;
-                return;
+                if (wanted.All(preset => set.InvokeFunc(id, preset, false) <= SetOkayWorking))
+                {
+                    wrathOff = wanted;
+                    wrathCheckAt = now + LeaseCheck;
+                    return;
+                }
+                ReleaseWrathLease(); // refused: never keep half a set
             }
         }
         catch (Exception e)
@@ -64,6 +81,21 @@ public sealed unsafe partial class Plugin
             Log.Debug(e, "WrathCombo IPC is not available");
         }
         wrathRetryAt = now + LeaseRetry;
+    }
+
+    // Wrath asks its online kill switch inside register and set, on the calling thread, once every 45 minutes, and waits
+    // up to 5 s for the answer. This set names no lease, so it changes nothing and takes that wait on a worker thread.
+    private void WarmWrathStatus()
+    {
+        try
+        {
+            PluginInterface.GetIpcSubscriber<Guid, string, bool, int>("WrathCombo.SetComboOptionState")
+                .InvokeFunc(Guid.Empty, QueenPreset, false);
+        }
+        catch (Exception)
+        {
+            // Wrath is not loaded: the real call reports it.
+        }
     }
 
     private void ReleaseWrathLease()
