@@ -39,7 +39,7 @@ public sealed unsafe partial class Plugin
     // measured over eight kills (FFLogs Tz9dMjPhvpFWG8Lm among them): P3 counts from Temporal Stasis, P4 from The Final
     // Word. A window ends ~5 s before the boss is back, as her first hit comes ~6 s after the summon. The last P3 window
     // stays open into P4, where the saved battery goes out with the raid buffs.
-    private static readonly (float From, float To)[] QueenP3Gaps = [(35, 105), (126, 180), (258, float.MaxValue)];
+    private static readonly (float From, float To)[] QueenP3Gaps = [(35, 105), (126, 180), (246, float.MaxValue)];
     private static readonly (float From, float To)[] QueenP4Gaps = [(66, 92), (154, 192)];
     private const float QueenP1Hp = 0.18f;     // Living Liquid dies within ~13 s from here
     private const float QueenP2Hp = 0.08f;     // Brute Justice and Cruise Chaser, both
@@ -81,6 +81,8 @@ public sealed unsafe partial class Plugin
     private int teaPhase;
     private int teaPhaseSeen; // highest phase this pull; survives untargetable downtimes
     private bool primeTargetable, primeDowntimeCast, perfectTargetable;
+    // A formation cast ends a moment before Alexander leaves: the downtime counts from the cast until he is back.
+    private bool p3Leaving, p3Left;
     private bool bossTargetable; // a phase boss can be attacked right now
     // The check starts at a fixed time; it ends when the party kills Brute Justice, Cruise Chaser and Alexander, so
     // its end and the P4 cinematic move with the kill speed. Over = none of them targetable any more.
@@ -227,6 +229,7 @@ public sealed unsafe partial class Plugin
         raidBuffWasUp = false;
         teaPhaseSeen = teaPhase = 0;
         primeTargetable = primeDowntimeCast = perfectTargetable = p3CheckOn = p3CheckOver = false;
+        p3Leaving = p3Left = false;
         p3CheckAt = -1f;
         phaseTimer.Reset();
         p4StartAt = p4FinalWordAt = -1f;
@@ -310,6 +313,10 @@ public sealed unsafe partial class Plugin
         }
 
         bossTargetable = liquidTargetable || bruteOrCruiseTargetable || primeTargetable || perfectTargetable;
+
+        if (primeDowntimeCast) (p3Leaving, p3Left) = (true, false);
+        else if (p3Leaving && !primeTargetable) p3Left = true;
+        else if (p3Left) p3Leaving = p3Left = false;
 
         // Living Liquid targetable again after P2 was seen: the party wiped and pulled again.
         if (teaPull && liquidTargetable && teaPhaseSeen >= 2)
@@ -468,7 +475,7 @@ public sealed unsafe partial class Plugin
                 }
                 // Spending the two minutes now only pays if they are back for the check.
                 var keepForCheck = checkIn < CheckReserve && TwoMinuteReady();
-                if (held && primeTargetable && !primeDowntimeCast && !keepForCheck)
+                if (held && primeTargetable && !p3Leaving && !keepForCheck)
                 {
                     cue = ">>> PRESS GO! <<<";
                     color = go;
@@ -480,7 +487,7 @@ public sealed unsafe partial class Plugin
                     color = held ? new Vector4(1f, 0.4f, 0.4f, 1f) : hold;
                     return;
                 }
-                if (!held && primeDowntimeCast)
+                if (!held && p3Leaving && !p3Left)
                 {
                     cue = "!!! PRESS HOLD !!!  (Downtime)";
                     color = hold;

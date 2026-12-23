@@ -69,22 +69,7 @@ public sealed unsafe partial class Plugin
         else if (word.StartsWith("TOGGLED", StringComparison.Ordinal)) held = !isBurstHeld;
         else return;
         NoteBurstHeld(held);
-        if (held) HeldFromWrath();
-        else NoteBurstResumed();
-    }
-
-    // A resume switches every preset in Wrath's burst list on again, the ones switched off here too.
-    private void NoteBurstResumed() => queenResumed = stabilizerResumed = true;
-
-    // A hold from another macro or Wrath's UI: stop a pending Queen, and end a running Barrel Stabilizer wait, which
-    // would otherwise set Hypercharge and Wildfire again in the middle of the hold. They are set back first and the
-    // hold is sent again, so Wrath's own burst list decides whether they stay off.
-    private void HeldFromWrath()
-    {
-        QueenOnHold();
-        if (!config.BurstHyperchargeOff) return;
-        RestoreHyperchargeAndWildfire();
-        CommandManager.ProcessCommand("/wrath burst custom hold");
+        if (held) QueenOnHold(); // a hold from another macro or Wrath's UI drops a pending Queen
     }
 
     // Tracks the hold for the job being played (Wrath's hold is per job) and saves it, so it survives an unload or game exit.
@@ -155,21 +140,13 @@ public sealed unsafe partial class Plugin
     private void SetBurstHeld(bool held)
     {
         NoteBurstHeld(held);
-        if (held)
-        {
-            StabilizerFirstOnHold();
-            QueenOnHold();
-        }
+        if (held) QueenOnHold();
         // Wrath only knows hold/disable and resume/enable here; anything else (on, off) silently toggles.
         var wrath = held ? "/wrath burst custom hold" : "/wrath burst custom resume";
         if (!CommandManager.ProcessCommand(wrath))
             Chat.PrintError("[MuteQoL] WrathCombo did not take the burst command; is it loaded?");
         else if (!held)
-        {
-            NoteBurstResumed();
-            StabilizerFirstOnGo();
             QueenOnGo();
-        }
     }
 
     // Combat jobs only (crafters 8-15 and gatherers 16-18 never see it). Inside a duty it always shows,
