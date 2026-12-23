@@ -19,10 +19,13 @@ public sealed unsafe partial class Plugin
     private const int StabilizerLevel = 66;
     private const float WildfireSoon = 20f;       // Wrath's own condition for pressing Barrel Stabilizer
     private const float StabilizerWait = 15f;     // seconds of rolling GCDs on a target without Wrath pressing it
-    private static readonly TimeSpan CombatGrace = TimeSpan.FromSeconds(30);
+    private const string StabilizerPreset = "MCH_ST_Adv_Stabilizer";
+    private static readonly TimeSpan CombatGrace = TimeSpan.FromSeconds(30); // shorter gaps are downtimes of one fight
+    private static readonly TimeSpan OpenerTime = TimeSpan.FromSeconds(10);
 
     private float stabilizerWaited;
     private DateTime lastCombat;
+    private DateTime fightStart;
 
     // Ready, and Wildfire close enough that Wrath would press it.
     private bool StabilizerDue()
@@ -35,11 +38,19 @@ public sealed unsafe partial class Plugin
                || am->GetRecastTime(ActionType.Action, Wildfire) - am->GetRecastTimeElapsed(ActionType.Action, Wildfire) <= WildfireSoon;
     }
 
-    // Stays true through downtimes and during a hold, so it is already in place when the boss is back or on GO.
+    // Stays true during a hold, so it is already in place on GO. Not at the pull: Wrath's opener orders these itself, and
+    // it starts over when Wildfire reads as not ready at its first step.
     private bool StabilizerFirstWanted()
     {
-        if (Condition[ConditionFlag.InCombat]) lastCombat = DateTime.UtcNow;
-        if (!config.BurstStabilizerFirst || DateTime.UtcNow - lastCombat > CombatGrace || !StabilizerDue())
+        var now = DateTime.UtcNow;
+        var inCombat = Condition[ConditionFlag.InCombat];
+        if (Condition[ConditionFlag.Unconscious]) lastCombat = default; // after a wipe the next pull is a new fight
+        else if (inCombat)
+        {
+            if (now - lastCombat > CombatGrace) fightStart = now;
+            lastCombat = now;
+        }
+        if (!config.BurstStabilizerFirst || !inCombat || now - fightStart < OpenerTime || !StabilizerDue())
         {
             stabilizerWaited = 0;
             return false;
@@ -58,6 +69,19 @@ public sealed unsafe partial class Plugin
         else if (gcd != null && gcd->IsActive && !JobGauges.Get<MCHGauge>().IsOverheated)
             stabilizerWaited += (float)Framework.UpdateDelta.TotalSeconds;
         return stabilizerWaited < StabilizerWait;
+    }
+
+    // The preset as Wrath would use it now; off while Wrath is not loaded.
+    private bool WrathPresetOn(string preset)
+    {
+        try
+        {
+            return PluginInterface.GetIpcSubscriber<string, bool>("WrathCombo.GetComboOptionState").InvokeFunc(preset);
+        }
+        catch (Exception)
+        {
+            return false;
+        }
     }
 
     private static bool HasStatus(IBattleChara who, uint statusId)

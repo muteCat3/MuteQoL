@@ -13,7 +13,7 @@ namespace MuteQoL;
 //    Shot), never for the buffs. A top TEA kill summons her in every two-minute window at 60-90 battery. After GO this
 //    summons her once, as soon as battery is 50+, in a weave slot, within the window.
 // 2. In TEA, Wrath also summons her seconds before the boss leaves, and she does little or nothing. While that would
-//    happen, Wrath's Queen is switched off (WrathLease.cs); the battery is kept and goes out once the boss is back.
+//    happen, Wrath's Queen is switched off (WrathBlock.cs); the battery is kept and goes out once the boss is back.
 public sealed unsafe partial class Plugin
 {
     [PluginService] internal static IJobGauges JobGauges { get; private set; } = null!;

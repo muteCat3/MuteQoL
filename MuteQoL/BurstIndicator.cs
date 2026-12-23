@@ -146,10 +146,7 @@ public sealed unsafe partial class Plugin
         if (!CommandManager.ProcessCommand(wrath))
             Chat.PrintError("[MuteQoL] WrathCombo did not take the burst command; is it loaded?");
         else if (!held)
-        {
-            wrathCheckAt = default; // a lease Wrath dropped during the hold shows only now
             QueenOnGo();
-        }
     }
 
     // Combat jobs only (crafters 8-15 and gatherers 16-18 never see it). Inside a duty it always shows,

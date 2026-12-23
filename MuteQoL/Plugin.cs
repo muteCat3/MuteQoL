@@ -102,7 +102,6 @@ public sealed unsafe partial class Plugin : IDalamudPlugin
     public void Dispose()
     {
         disposed = true;
-        ReleaseWrathLease();
         UnregisterBurst();
         UnregisterTea();
         PluginInterface.UiBuilder.Draw -= OnDraw;
@@ -314,7 +313,7 @@ public sealed unsafe partial class Plugin : IDalamudPlugin
         AutoSellTick();
         TeaTick();
         BurstResumeTick();
-        WrathLeaseTick();
+        WrathBlockTick();
         QueenTick();
         if (dueAt is not { } due || DateTime.UtcNow < due) return;
         foreach (var flag in Busy)
