@@ -35,6 +35,17 @@ public sealed unsafe partial class Plugin
     private const float BuffCycle = 120f;
     private const float PotWindow = 15f;       // seconds after P4 starts in which the cue asks for the potion
 
+    // An Automaton Queen needs ~13 s for her finisher. These are the seconds in which one summoned now would be cut off,
+    // measured over eight kills (FFLogs Tz9dMjPhvpFWG8Lm among them): P3 counts from Temporal Stasis, P4 from The Final
+    // Word. A window ends ~5 s before the boss is back, as her first hit comes ~6 s after the summon. The last P3 window
+    // stays open into P4, where the saved battery goes out with the raid buffs.
+    private static readonly (float From, float To)[] QueenP3Gaps = [(35, 105), (126, 180), (258, float.MaxValue)];
+    private static readonly (float From, float To)[] QueenP4Gaps = [(66, 92), (154, 192)];
+    private const float QueenP1Hp = 0.18f;     // Living Liquid dies within ~13 s from here
+    private const float QueenP2Hp = 0.08f;     // Brute Justice and Cruise Chaser, both
+    private const uint TheFinalWord = 18557;   // Perfect Alexander's first cast in P4
+    private const float TargetableToFinalWord = 9f;
+
     // Two-minute party buffs, by name from the game data, plus the two the plan names by id.
     private static readonly string[] RaidBuffNames =
     [
@@ -70,11 +81,13 @@ public sealed unsafe partial class Plugin
     private int teaPhase;
     private int teaPhaseSeen; // highest phase this pull; survives untargetable downtimes
     private bool primeTargetable, primeDowntimeCast, perfectTargetable;
+    private bool bossTargetable; // a phase boss can be attacked right now
     // The check starts at a fixed time; it ends when the party kills Brute Justice, Cruise Chaser and Alexander, so
     // its end and the P4 cinematic move with the kill speed. Over = none of them targetable any more.
     private bool p3CheckOn, p3CheckOver;
     private float p3CheckAt = -1f; // combat time of the P3 DPS check, -1 until Temporal Stasis is seen
     private float p4StartAt = -1f;
+    private float p4FinalWordAt = -1f; // combat time The Final Word began, -1 until seen
     private float liquidHp = 1f, bruteHp = 1f, cruiseHp = 1f;
     private bool raidBuffUp, raidBuffWasUp;
     private float lastBuffAt = -1f;
@@ -210,18 +223,21 @@ public sealed unsafe partial class Plugin
     {
         teaUnits.Clear();
         lastBuffAt = -1f;
+        bruteHp = cruiseHp = 1f;
         raidBuffWasUp = false;
         teaPhaseSeen = teaPhase = 0;
         primeTargetable = primeDowntimeCast = perfectTargetable = p3CheckOn = p3CheckOver = false;
         p3CheckAt = -1f;
         phaseTimer.Reset();
-        p4StartAt = -1f;
+        p4StartAt = p4FinalWordAt = -1f;
     }
 
     private void ScanTeaUnits()
     {
         var phase = 0;
-        liquidHp = bruteHp = cruiseHp = 1f;
+        // Brute Justice and Cruise Chaser keep their last targetable HP for the pull: one leaving or dying first
+        // must not read as full HP and turn the push hold into a GO.
+        liquidHp = 1f;
         primeTargetable = primeDowntimeCast = perfectTargetable = false;
         var bruteOrCruiseTargetable = false;
         var liquidTargetable = false;
@@ -230,6 +246,7 @@ public sealed unsafe partial class Plugin
         if (teaTest && ClientState.TerritoryType != TeaTerritory)
         {
             teaPhase = 1;
+            bossTargetable = true;
             if (TargetManager.Target is ICharacter target && target.MaxHp > 0) liquidHp = (float)target.CurrentHp / target.MaxHp;
             return;
         }
@@ -286,9 +303,13 @@ public sealed unsafe partial class Plugin
                 case TeaUnit.PerfectAlexander:
                     if (npc.IsTargetable) phase = 4; // sticky below; no untargetable actor may start P4 early
                     perfectTargetable |= npc.IsTargetable;
+                    if (npc.IsCasting && npc.CastActionId == TheFinalWord && p4FinalWordAt < 0 && teaPull)
+                        p4FinalWordAt = now - npc.CurrentCastTime;
                     break;
             }
         }
+
+        bossTargetable = liquidTargetable || bruteOrCruiseTargetable || primeTargetable || perfectTargetable;
 
         // Living Liquid targetable again after P2 was seen: the party wiped and pulled again.
         if (teaPull && liquidTargetable && teaPhaseSeen >= 2)
@@ -310,6 +331,30 @@ public sealed unsafe partial class Plugin
         else if (p3CheckOn && !p3CheckOver && !bruteOrCruiseTargetable && !primeTargetable
                  && now - Math.Max(p3CheckAt, 0) > 10)
             p3CheckOver = true;
+    }
+
+    // True while the boss is about to leave or die, so a Queen summoned now would be cut off.
+    private bool TeaBossLeavingSoon()
+    {
+        if (!teaPull || teaIdle) return false;
+        var t = (float)combatTimer.Elapsed.TotalSeconds;
+        switch (teaPhase)
+        {
+            case 1: return liquidHp <= QueenP1Hp;
+            case 2: return bruteHp <= QueenP2Hp && cruiseHp <= QueenP2Hp;
+            case 3: return p3CheckAt >= 0 && InWindow(QueenP3Gaps, t - (p3CheckAt - StasisToCheck));
+            case 4:
+                var from = p4FinalWordAt >= 0 ? p4FinalWordAt : p4StartAt >= 0 ? p4StartAt + TargetableToFinalWord : -1f;
+                return from >= 0 && InWindow(QueenP4Gaps, t - from);
+            default: return false;
+        }
+    }
+
+    private static bool InWindow((float From, float To)[] windows, float at)
+    {
+        foreach (var (start, end) in windows)
+            if (at >= start && at < end) return true;
+        return false;
     }
 
     // Barrel Stabilizer ready now (MCH); for other jobs the two-minute window is treated as ready.
@@ -349,7 +394,8 @@ public sealed unsafe partial class Plugin
             ImGui.SetWindowFontScale(1.2f);
             var minutes = (int)t / 60;
             var seconds = (int)t % 60;
-            ImGui.Text(teaPhase > 0 ? $"TEA P{teaPhase} | {minutes}:{seconds:00}" : $"TEA | {minutes}:{seconds:00}");
+            var queen = QueenWouldBeWasted() ? " | Queen waits" : "";
+            ImGui.Text(teaPhase > 0 ? $"TEA P{teaPhase} | {minutes}:{seconds:00}{queen}" : $"TEA | {minutes}:{seconds:00}");
             ImGui.TextColored(cueColor, cue);
             if (!config.TeaLocked && ImGui.IsWindowHovered() && ImGui.IsMouseClicked(ImGuiMouseButton.Left)) teaDragging = true;
 
@@ -422,7 +468,7 @@ public sealed unsafe partial class Plugin
                 }
                 // Spending the two minutes now only pays if they are back for the check.
                 var keepForCheck = checkIn < CheckReserve && TwoMinuteReady();
-                if (held && primeTargetable && raidBuffUp && !keepForCheck)
+                if (held && primeTargetable && !primeDowntimeCast && !keepForCheck)
                 {
                     cue = ">>> PRESS GO! <<<";
                     color = go;
@@ -444,14 +490,16 @@ public sealed unsafe partial class Plugin
             }
 
             default: // P1, P2 and the test mode
-                if (held && (raidBuffUp || (teaPhase == 1 && t >= P1GoAt && liquidHp > P1HoldBelow)))
+                var push = (teaPhase == 1 && liquidHp <= P1HoldBelow)
+                           || (teaPhase == 2 && bruteHp <= P2HoldBelow && cruiseHp <= P2HoldBelow);
+                // A held burst with something to hit and no reason to wait is lost damage: ask for GO, buffs or not.
+                if (held && bossTargetable && !push && !(teaPhase == 1 && t < P1GoAt))
                 {
                     cue = ">>> PRESS GO! <<<";
                     color = go;
                     return;
                 }
-                if (!held && ((teaPhase == 1 && liquidHp <= P1HoldBelow)
-                              || (teaPhase == 2 && bruteHp <= P2HoldBelow && cruiseHp <= P2HoldBelow)))
+                if (!held && push && bossTargetable)
                 {
                     cue = "!!! PRESS HOLD !!!";
                     color = hold;
@@ -464,6 +512,13 @@ public sealed unsafe partial class Plugin
                     return;
                 }
                 break;
+        }
+
+        if (held) // never a quiet "OK" while the burst is still held
+        {
+            cue = "HOLD  (still held, GO when the boss is free)";
+            color = new Vector4(1f, 0.4f, 0.4f, 1f);
+            return;
         }
 
         if (lastBuffAt >= 0)

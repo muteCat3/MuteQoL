@@ -70,7 +70,11 @@ public sealed unsafe partial class Plugin
         else return;
         NoteBurstHeld(held);
         if (held) HeldFromWrath();
+        else NoteBurstResumed();
     }
+
+    // A resume switches every preset in Wrath's burst list on again, the ones switched off here too.
+    private void NoteBurstResumed() => queenResumed = stabilizerResumed = true;
 
     // A hold from another macro or Wrath's UI: stop a pending Queen, and end a running Barrel Stabilizer wait, which
     // would otherwise set Hypercharge and Wildfire again in the middle of the hold. They are set back first and the
@@ -78,8 +82,7 @@ public sealed unsafe partial class Plugin
     private void HeldFromWrath()
     {
         QueenOnHold();
-        if (hyperchargeHeldUntil == null) return;
-        hyperchargeHeldUntil = null;
+        if (!config.BurstHyperchargeOff) return;
         RestoreHyperchargeAndWildfire();
         CommandManager.ProcessCommand("/wrath burst custom hold");
     }
@@ -130,12 +133,12 @@ public sealed unsafe partial class Plugin
             case "bsfirst":
                 config.BurstStabilizerFirst = !config.BurstStabilizerFirst;
                 PluginInterface.SavePluginConfig(config);
-                Chat.Print($"[MuteQoL] MCH: Barrel Stabilizer before Hypercharge on GO {(config.BurstStabilizerFirst ? "on" : "off")}.");
+                Chat.Print($"[MuteQoL] MCH: Barrel Stabilizer before Hypercharge {(config.BurstStabilizerFirst ? "on" : "off")}.");
                 break;
             case "queen":
                 config.BurstQueen = !config.BurstQueen;
                 PluginInterface.SavePluginConfig(config);
-                Chat.Print($"[MuteQoL] MCH: Automaton Queen at 50+ battery on GO {(config.BurstQueen ? "on" : "off")}.");
+                Chat.Print($"[MuteQoL] MCH: Queen timing (on GO, and waiting out TEA downtimes) {(config.BurstQueen ? "on" : "off")}.");
                 break;
             case "mode":
                 config.BurstHoldOnly = !config.BurstHoldOnly;
@@ -163,6 +166,7 @@ public sealed unsafe partial class Plugin
             Chat.PrintError("[MuteQoL] WrathCombo did not take the burst command; is it loaded?");
         else if (!held)
         {
+            NoteBurstResumed();
             StabilizerFirstOnGo();
             QueenOnGo();
         }

@@ -30,7 +30,9 @@ public sealed class Configuration : IPluginConfiguration
     public float BurstX { get; set; } = 400;
     public float BurstY { get; set; } = 400;
     public bool BurstStabilizerFirst { get; set; } = true;
+    public bool BurstHyperchargeOff { get; set; } // Wrath's Hypercharge and Wildfire are switched off and still owed back
     public bool BurstQueen { get; set; } = true;
+    public bool BurstQueenOff { get; set; } // Wrath's Queen is switched off by the TEA gate and still owed back
     // Jobs whose Wrath burst presets are held. Wrath keeps a hold per job and saves it to disk, so a hold left by an
     // earlier session is resumed once that job is played again.
     public List<uint> BurstHeldJobs { get; set; } = [];
@@ -103,6 +105,7 @@ public sealed unsafe partial class Plugin : IDalamudPlugin
     {
         disposed = true;
         StabilizerFirstOnUnload();
+        QueenGateOnUnload();
         UnregisterBurst();
         UnregisterTea();
         PluginInterface.UiBuilder.Draw -= OnDraw;
@@ -315,6 +318,7 @@ public sealed unsafe partial class Plugin : IDalamudPlugin
         TeaTick();
         BurstResumeTick();
         StabilizerFirstTick();
+        QueenGateTick();
         QueenTick();
         if (dueAt is not { } due || DateTime.UtcNow < due) return;
         foreach (var flag in Busy)
