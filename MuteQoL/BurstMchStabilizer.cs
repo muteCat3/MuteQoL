@@ -17,6 +17,7 @@ public sealed unsafe partial class Plugin
     private const uint Wildfire = 2878;
     private const uint FullMetalMachinist = 3866; // granted by Barrel Stabilizer at level 100
     private const int StabilizerLevel = 66;
+    private const int OpenerLevel = 90;           // below it Wrath has no MCH opener (TEA is level 80)
     private const float WildfireSoon = 20f;       // Wrath's own condition for pressing Barrel Stabilizer
     private const float StabilizerWait = 15f;     // seconds of rolling GCDs on a target without Wrath pressing it
     private const string StabilizerPreset = "MCH_ST_Adv_Stabilizer";
@@ -38,8 +39,8 @@ public sealed unsafe partial class Plugin
                || am->GetRecastTime(ActionType.Action, Wildfire) - am->GetRecastTimeElapsed(ActionType.Action, Wildfire) <= WildfireSoon;
     }
 
-    // Stays true during a hold, so it is already in place on GO. Not at the pull: Wrath's opener orders these itself, and
-    // it starts over when Wildfire reads as not ready at its first step.
+    // Stays true during a hold, so it is already in place on GO. Where Wrath has an opener it stays out of the pull: the
+    // opener orders these itself, and starts over when Wildfire reads as not ready at its first step.
     private bool StabilizerFirstWanted()
     {
         var now = DateTime.UtcNow;
@@ -50,7 +51,8 @@ public sealed unsafe partial class Plugin
             if (now - lastCombat > CombatGrace) fightStart = now;
             lastCombat = now;
         }
-        if (!config.BurstStabilizerFirst || !inCombat || now - fightStart < OpenerTime || !StabilizerDue())
+        var openerMayRun = ObjectTable.LocalPlayer?.Level >= OpenerLevel && now - fightStart < OpenerTime;
+        if (!config.BurstStabilizerFirst || !inCombat || openerMayRun || !StabilizerDue())
         {
             stabilizerWaited = 0;
             return false;
